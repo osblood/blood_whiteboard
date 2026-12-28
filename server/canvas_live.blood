@@ -118,6 +118,7 @@ pub fn Step.finish(move s: Step, client: str) -> u64 needs { whiteboard.Work } f
     if s.items.len() + s.connectors.len() == 0 { return s.board.revision }
     let b = s.board.clone()
     b.revision = s.revision
+    b.changed_at = whiteboard.now()
     let _ = store.set(b)?
     whiteboard.Desk.step(sid, s.revision, s.items, s.connectors)
     whiteboard.Telling.tell(sid, "canvas", "{\"revision\":${s.revision},\"client\":${std.json.encode(client.clone())}}")

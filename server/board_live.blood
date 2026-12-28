@@ -5,7 +5,7 @@ priv const FIRST: str = "My workspace"
 
 priv fn tell(b: Board) needs { whiteboard.Telling } { whiteboard.Telling.tell(b.sid ?? "", "board", "{}") }
 priv fn newest_first(mut all: std.Vec<Board>) {
-    all.sort_by { a, b => (std.num.parse_u64(b.updated_at ?? "0") ?? 0).cmp(std.num.parse_u64(a.updated_at ?? "0") ?? 0) }
+    all.sort_by { a, b => if a.changed_at == b.changed_at { (b.sid ?? "").cmp(a.sid ?? "") } else { b.changed_at.cmp(a.changed_at) } }
 }
 pub fn boards_in(workspace_sid: str) -> std.Vec<Board> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Board>([store.word_cell("workspace_sid", workspace_sid)])? }
 
@@ -61,7 +61,7 @@ priv fn visible() -> std.Vec<Board> needs { whiteboard.Work } fails { rpcbin.Fau
 priv fn make(workspace_sid: str, name: str, description: str, d: std.Option<whiteboard.Document>, made_from: str, is_template: bool) -> Board needs { whiteboard.Work } fails { rpcbin.Fault } {
     let b = store.put(Board {
         workspace_sid: workspace_sid.clone(), name: free_name(workspace_sid, name)?, description: description.clone(),
-        background: if d is .Some(x) { x.background.clone() } else { Background {} }, is_template, made_from: made_from.clone(), author: whiteboard.users.my_sid()?,
+        background: if d is .Some(x) { x.background.clone() } else { Background {} }, is_template, made_from: made_from.clone(), author: whiteboard.users.my_sid()?, changed_at: whiteboard.now(),
     })?
     if d is .Some(x) { let _ = x.put_on(b)? }
     store.get<Board>(b.sid ?? "")?
@@ -125,6 +125,7 @@ pub layer BoardApi.Live: BoardApi needs { whiteboard.Work } {
         if req.is_template is .Some(v) { b.is_template = v }
         if req.workspace_sid is .Some(v) { b.workspace_sid = (workspace(v)?.sid ?? "").clone() }
         if (req.name is .Some(_) || req.workspace_sid is .Some(_)) && board_named(b.workspace_sid, b.name, req.sid)? { fail whiteboard.refused_for("name_taken", "a board named \"${b.name}\" is already in this workspace") }
+        b.changed_at = whiteboard.now()
         tell(b)
         store.put(b)?
     }
@@ -146,6 +147,7 @@ pub layer BoardApi.Live: BoardApi needs { whiteboard.Work } {
         whiteboard.need_admin()?
         let b = whiteboard.need_board(board_sid, .Editor)?
         b.trashed_at = .Some(whiteboard.time_now())
+        b.changed_at = whiteboard.now()
         tell(b)
         store.put(b)?
     }
@@ -155,6 +157,7 @@ pub layer BoardApi.Live: BoardApi needs { whiteboard.Work } {
         if b.trashed_at is .None { return b }
         b.name = free_name(b.workspace_sid, b.name)?
         b.trashed_at = .None
+        b.changed_at = whiteboard.now()
         tell(b)
         store.put(b)?
     }

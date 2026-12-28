@@ -1,0 +1,200 @@
+/// Every method against every role. A method that is not in this list fails the test, so a new one gets its role here.
+namespace whiteboard
+
+/// What a method needs: nothing, a role on the board, or to be this Hero.
+@derive(Copy)
+priv enum Needs { Nothing, View, Comment, Edit, Admin }
+priv fn level(n: Needs) -> u64 { match n { .Nothing => 0, .View => 1, .Comment => 2, .Edit => 3, .Admin => 4 } }
+
+/// One answer: which method, what it needs, and how it was refused; "" when it was not refused for who called.
+priv struct Said { priv name: str, priv needs: Needs, priv no: str }
+priv fn heard<T>(name: str, needs: Needs, r: std.Result<T, rpcbin.Fault>) -> Said {
+    let no = match r {
+        .Ok(_) => "",
+        // Another refusal is not about who calls.
+        .Err(e) => if e.code == -32054 || e.text.contains("not found") { e.text.clone() } else { "" },
+    }
+    Said { name: name.clone(), needs, no }
+}
+
+/// A board with one of each thing, made by this Hero.
+priv struct Stage { priv b: str, priv spare: str, priv workspace: str, priv note: str, priv kanban: str, priv column: str, priv map: str, priv calendar: str, priv vote: str, priv version: str, priv link: str, priv old_link: str, priv friend: str }
+priv fn stage() -> Stage needs { Work } fails { rpcbin.Fault } {
+    provide { AllDomains } {
+        let b = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ stage" })?.sid)
+        let spare = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ spare" })?.sid)
+        let c = step(b)
+        c.add_items = [item(.Sticky, "note", ""), item(.Kanban, "k", ""), item(.Mindmap, "m", ""), item(.Calendar, "c", "")]
+        let made = whiteboard.canvas.CanvasApi.canvas_change(c)?
+        let .Some(k) = made.items[1].kanban.clone() else { fail store.refused("no kanban") }
+        Stage {
+            workspace: sid_of_row(whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "test_ w" })?.sid),
+            note: sid_of(made.items[0]), kanban: sid_of(made.items[1]), column: k.columns[0].id.clone(), map: sid_of(made.items[2]), calendar: sid_of(made.items[3]),
+            vote: sid_of_row(whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: b.clone(), title: "v" })?.sid),
+            version: whiteboard.session.SessionApi.version_save(whiteboard.session.VersionSave { board_sid: b.clone(), name: "v" })?.sid.clone(),
+            link: whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: b.clone(), role: .Viewer })?.token.clone(),
+            old_link: whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: b.clone(), role: .Viewer })?.sid.clone(),
+            friend: sid_of_row(store.put(whiteboard.users.User { name: "friend", color: "#112233", identity: "user:ff" })?.sid), b, spare,
+        }
+    }
+}
+/// One text, as a failed test only shows texts and numbers.
+priv fn lines(all: Vec<str>) -> str { let out = ""; for x in all { out.push(x); out.push("; ") }; out }
+priv fn sid_of_row(sid: Option<str>) -> str { (sid ?? "").clone() }
+
+/// Calls every method once. The order is so that no call takes away what a later one needs.
+priv fn all_calls(s: Stage) -> Vec<Said> needs { Work } {
+    provide { AllDomains } {
+        let b = s.b.clone()
+        let one = step(b)
+        one.add_items = [item(.Text, "new", "")]
+        [
+            heard("system/ping", .Nothing, try whiteboard.system.SystemApi.ping()),
+            heard("users/me", .Nothing, try whiteboard.users.UsersApi.me()),
+            heard("users/me_edit", .Nothing, try whiteboard.users.UsersApi.me_edit(whiteboard.users.MeEdit { name: .Some("x") })),
+            heard("board/workspaces", .Nothing, try whiteboard.board.BoardApi.workspaces()),
+            heard("board/boards", .Nothing, try whiteboard.board.BoardApi.boards("")),
+            heard("board/board_open", .View, try whiteboard.board.BoardApi.board_open(b)),
+            heard("board/board_export", .View, try whiteboard.board.BoardApi.board_export(b)),
+            heard("board/board_star", .View, try whiteboard.board.BoardApi.board_star(b)),
+            heard("canvas/canvas_open", .View, try whiteboard.canvas.CanvasApi.canvas_open(b)),
+            heard("canvas/canvas_since", .View, try whiteboard.canvas.CanvasApi.canvas_since(whiteboard.canvas.Since { board_sid: b.clone(), revision: 0 })),
+            heard("talk/talk_open", .View, try whiteboard.talk.TalkApi.talk_open(b)),
+            heard("users/people", .View, try whiteboard.users.UsersApi.people(b)),
+            heard("share/members", .View, try whiteboard.share.ShareApi.members(b)),
+            heard("session/board_watch", .View, try whiteboard.session.SessionApi.board_watch(b)),
+            heard("session/presence_say", .View, try whiteboard.session.SessionApi.presence_say(whiteboard.session.PresenceSay { board_sid: b.clone(), client: "t", x: 0.0, y: 0.0, view_x: 0.0, view_y: 0.0, presenting: false })),
+            heard("session/presence_leave", .View, try whiteboard.session.SessionApi.presence_leave(whiteboard.session.PresenceLeave { board_sid: b.clone(), client: "t" })),
+            heard("session/timer_get", .View, try whiteboard.session.SessionApi.timer_get(b)),
+            heard("session/versions", .View, try whiteboard.session.SessionApi.versions(b)),
+            heard("talk/comment_add", .Comment, try whiteboard.talk.TalkApi.comment_add(said_on(b, s.note, "", "hi"))),
+            heard("talk/comment_edit", .Comment, edit_own(s)),
+            heard("talk/comment_remove", .Comment, remove_own(s)),
+            heard("talk/reaction_toggle", .Comment, try whiteboard.talk.TalkApi.reaction_toggle(whiteboard.talk.ReactionToggle { item_sid: s.note.clone(), emoji: "x" })),
+            heard("talk/vote_cast", .Comment, try whiteboard.talk.TalkApi.vote_cast(whiteboard.talk.VoteCast { vote_sid: s.vote.clone(), item_sid: s.note.clone(), count: 1 })),
+            heard("canvas/canvas_change", .Edit, try whiteboard.canvas.CanvasApi.canvas_change(one)),
+            heard("canvas/card_put", .Edit, try whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: s.kanban.clone(), column_id: s.column.clone(), card: whiteboard.canvas.KanbanCard { id: "", title: "c" } })),
+            heard("canvas/column_put", .Edit, try whiteboard.canvas.CanvasApi.column_put(whiteboard.canvas.ColumnPut { item_sid: s.kanban.clone(), column: whiteboard.canvas.KanbanColumn { id: "", title: "c" } })),
+            heard("canvas/node_put", .Edit, try whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: s.map.clone(), node: whiteboard.canvas.MindmapNode { id: "", text: "n" } })),
+            heard("canvas/event_put", .Edit, try whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: s.calendar.clone(), event: whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "e", color: "" } })),
+            heard("canvas/part_remove", .Edit, try whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: s.kanban.clone(), id: s.column.clone() })),
+            heard("board/board_edit", .Edit, try whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: b.clone(), description: .Some("d") })),
+            heard("talk/vote_start", .Edit, try whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: b.clone(), title: "" })),
+            heard("talk/vote_close", .Edit, try whiteboard.talk.TalkApi.vote_close(s.vote)),
+            heard("session/timer_start", .Edit, try whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: 5 })),
+            heard("session/timer_stop", .Edit, try whiteboard.session.SessionApi.timer_stop(b)),
+            heard("session/version_save", .Edit, try whiteboard.session.SessionApi.version_save(whiteboard.session.VersionSave { board_sid: b.clone(), name: "" })),
+            heard("session/version_restore", .Edit, try whiteboard.session.SessionApi.version_restore(s.version)),
+            heard("system/health", .Admin, try whiteboard.system.SystemApi.health()),
+            heard("system/metrics", .Admin, try whiteboard.system.SystemApi.metrics()),
+            heard("share/member_put", .Admin, try whiteboard.share.ShareApi.member_put(whiteboard.share.MemberPut { board_sid: b.clone(), user_sid: s.friend.clone(), role: .Editor })),
+            heard("share/member_remove", .Admin, try whiteboard.share.ShareApi.member_remove(whiteboard.share.MemberRemove { board_sid: b.clone(), user_sid: s.friend.clone() })),
+            heard("share/links", .Admin, try whiteboard.share.ShareApi.links(b)),
+            heard("share/link_make", .Admin, try whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: b.clone(), role: .Editor })),
+            heard("share/link_remove", .Admin, try whiteboard.share.ShareApi.link_remove(s.old_link)),
+            heard("board/workspace_make", .Admin, try whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "test_ other" })),
+            heard("board/workspace_edit", .Admin, try whiteboard.board.BoardApi.workspace_edit(whiteboard.board.WorkspaceEdit { sid: s.workspace.clone(), description: .Some("x") })),
+            heard("board/workspace_remove", .Admin, try whiteboard.board.BoardApi.workspace_remove(s.workspace)),
+            heard("board/board_make", .Admin, try whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "" })),
+            heard("board/board_import", .Admin, try whiteboard.board.BoardApi.board_import(whiteboard.board.BoardImport { document: "{\"version\":1,\"objects\":[]}" })),
+            heard("board/trash", .Admin, try whiteboard.board.BoardApi.trash()),
+            heard("board/board_trash", .Admin, try whiteboard.board.BoardApi.board_trash(s.spare)),
+            heard("board/board_restore", .Admin, try whiteboard.board.BoardApi.board_restore(s.spare)),
+            heard("board/board_purge", .Admin, try whiteboard.board.BoardApi.board_purge(s.spare)),
+            // Last: it makes a member of who had no role.
+            heard("share/link_open", .Nothing, try whiteboard.share.ShareApi.link_open(whiteboard.share.LinkOpen { token: s.link.clone(), password: "" })),
+        ]
+    }
+}
+priv fn said_on(b: str, on: str, parent: str, text: str) -> whiteboard.talk.CommentAdd { whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: on.clone(), parent_sid: parent.clone(), x: 0.0, y: 0.0, text: text.clone() } }
+/// The comment is one of the caller, put there without the method, so only the edit is what is tried.
+priv fn own_comment(s: Stage) -> str needs { Work } fails { rpcbin.Fault } {
+    store.set(whiteboard.talk.Comment { board_sid: s.b.clone(), item_sid: "", parent_sid: "", x: 0.0, y: 0.0, text: "mine", resolved: false, author: whiteboard.users.my_sid()? })?
+}
+priv fn edit_own(s: Stage) -> std.Result<whiteboard.talk.Comment, rpcbin.Fault> needs { Work, whiteboard.talk.TalkApi } {
+    try { whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: own_comment(s)?, text: .Some("changed") })? }
+}
+priv fn remove_own(s: Stage) -> std.Result<u32, rpcbin.Fault> needs { Work, whiteboard.talk.TalkApi } {
+    try { whiteboard.talk.TalkApi.comment_remove(own_comment(s)?)? }
+}
+
+/// What went other than the list says, for somebody with this role; `.None`: no role at all.
+priv fn differs(who: rpcbin.SessionInfo, role: Option<whiteboard.share.Role>, has: u64) -> Vec<str> needs { Box } fails { rpcbin.Fault } {
+    let s = provide { rpcbin.Caller.Is(the_box()) } { stage()? }
+    provide { rpcbin.Caller.Is(who) } {
+        if role is .Some(r) { let _ = store.set(whiteboard.share.Member { board_sid: s.b.clone(), user_sid: whiteboard.users.my_sid()?, role: r })? }
+        let out: Vec<str> = []
+        for x in all_calls(s) {
+            let may = level(x.needs) <= has
+            if may != (x.no == "") { out.push("${x.name}: ${if may { "refused: ${x.no}" } else { "was done" }}") }
+        }
+        out
+    }
+}
+
+test "somebody without a role may do nothing on a board" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        assert lines(differs(person("aa11"), .None, 0)?) == ""
+    }
+}
+test "a viewer looks, and changes nothing" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        assert lines(differs(person("aa11"), .Some(.Viewer), 1)?) == ""
+    }
+}
+test "a commenter also talks" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        assert lines(differs(person("aa11"), .Some(.Commenter), 2)?) == ""
+    }
+}
+test "an editor also changes the board, and does not manage it" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        assert lines(differs(person("aa11"), .Some(.Editor), 3)?) == ""
+    }
+}
+test "this Hero and its admins may do everything" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        assert lines(differs(the_box(), .None, 4)?) == ""
+        let admin = person("ad00")
+        admin.admin = true
+        assert lines(differs(admin, .None, 4)?) == ""
+    }
+}
+
+test "every method of the contract is in the list above" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } {
+        ready()?
+        let listed: Set<str> = Set.new()
+        for x in all_calls(stage()?) { let _ = listed.insert(x.name.clone()) }
+        let all = rpc_methods(NAME)
+        let own = own_methods(NAME, all)
+        let missing: Vec<str> = []
+        for i in 0..all.len() { if own[i] && !listed.contains(short_name(all[i])) { missing.push(short_name(all[i])) } }
+        assert lines(missing) == ""
+        assert listed.len() == own.filter { x => x }.len()
+    }
+}
+
+test "a method made for a stored type writes for nobody, and reads for admins only" {
+    let all = rpc_methods(NAME)
+    let own = own_methods(NAME, all)
+    let wrong: Vec<str> = []
+    let tried: u64 = 0
+    for i in 0..all.len() {
+        if own[i] { continue }
+        tried += 1
+        let link = short_name(all[i]).starts_with("share/link_")
+        if (try may_call(all[i], false, the_box())) is .Ok(_) != (all[i].reads && !link) { wrong.push("box ${short_name(all[i])}") }
+        if (try may_call(all[i], false, person("aa11"))) is .Ok(_) { wrong.push("person ${short_name(all[i])}") }
+    }
+    assert lines(wrong) == ""
+    assert tried > 100
+    let vault = the_box()
+    vault.vid = 7
+    assert (try may_call(all[0], true, vault)) is .Err(_)
+}

@@ -1,0 +1,258 @@
+/// Talk, who is there, the timer, members and users.
+namespace whiteboard
+
+test "a thread stands where its first comment is, and goes with it" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let note = sid_of(drawn(b)?.items[0])
+        let first = said_on(b, note, "", "first")
+        first.x = 7.0
+        let c = sid_of_row(whiteboard.talk.TalkApi.comment_add(first)?.sid)
+        let reply = whiteboard.talk.TalkApi.comment_add(said_on(b, "", c, "reply"))?
+        assert reply.x == 7.0 && reply.item_sid == note
+        assert why(try whiteboard.talk.TalkApi.comment_add(said_on(b, "", reply.sid ?? "", "deeper"))).contains("first comment")
+        assert why(try whiteboard.talk.TalkApi.comment_add(said_on(b, "", "9999", "x"))).contains("no comment")
+        assert why(try whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: reply.sid ?? "", resolved: .Some(true) })).contains("first comment")
+        assert whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: c.clone(), resolved: .Some(true) })?.resolved
+        // What is said on an item goes and comes with it.
+        let s = step(b)
+        s.remove_items = [note.clone()]
+        let _ = change(the_box(), s)?
+        assert whiteboard.talk.TalkApi.talk_open(b)?.comments.len() == 0
+        let r = step(b)
+        r.restore_items = [note]
+        let _ = change(the_box(), r)?
+        assert whiteboard.talk.TalkApi.talk_open(b)?.comments.len() == 2
+        assert whiteboard.talk.TalkApi.comment_remove(c)? == 2
+        assert whiteboard.talk.TalkApi.talk_open(b)?.comments.len() == 0
+    } }
+}
+
+test "only who wrote a comment changes its text, and an editor may take it away" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let (ann, ben, eve) = (person("aa11"), person("bb22"), person("ee55"))
+        let (talk_link, edit_link) = (link(b, .Commenter, "")?, link(b, .Editor, "")?)
+        assert follow_link(ann, talk_link, "") == b && follow_link(ben, talk_link, "") == b && follow_link(eve, edit_link, "") == b
+        let c = provide { rpcbin.Caller.Is(ann) } { provide { whiteboard.talk.TalkApi.Live } { sid_of_row(whiteboard.talk.TalkApi.comment_add(said_on(b, "", "", "of ann"))?.sid) } }
+        for who in [ben.clone(), eve.clone()] {
+            provide { rpcbin.Caller.Is(who) } { provide { whiteboard.talk.TalkApi.Live } { assert why(try whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: c.clone(), text: .Some("no") })).contains("only who wrote") } }
+        }
+        provide { rpcbin.Caller.Is(ben) } { provide { whiteboard.talk.TalkApi.Live } { assert why(try whiteboard.talk.TalkApi.comment_remove(c)).contains("role") } }
+        provide { rpcbin.Caller.Is(eve) } { provide { whiteboard.talk.TalkApi.Live } { assert whiteboard.talk.TalkApi.comment_remove(c)? == 1 } }
+    }
+}
+
+test "a reaction is there once for each person, and goes when it is given again" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let note = sid_of(drawn(b)?.items[0])
+        let up = whiteboard.talk.ReactionToggle { item_sid: note.clone(), emoji: "👍" }
+        assert whiteboard.talk.TalkApi.reaction_toggle(up)?
+        assert whiteboard.talk.TalkApi.reaction_toggle(whiteboard.talk.ReactionToggle { item_sid: note, emoji: "🎉" })?
+        assert whiteboard.talk.TalkApi.talk_open(b)?.reactions.len() == 2
+        assert !whiteboard.talk.TalkApi.reaction_toggle(up)?
+        assert whiteboard.talk.TalkApi.talk_open(b)?.reactions.len() == 1
+    } }
+}
+
+test "a new vote closes the one before, and votes can be taken back" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        let start = whiteboard.talk.VoteStart { board_sid: b.clone(), title: " ", votes_each: 3 }
+        let v = whiteboard.talk.TalkApi.vote_start(start)?
+        assert v.title == "Vote"
+        let (one, two) = (sid_of(made.items[0]), sid_of(made.items[1]))
+        let ballot = whiteboard.talk.VoteCast { vote_sid: sid_of_row(v.sid), item_sid: one, count: 2 }
+        let _ = whiteboard.talk.TalkApi.vote_cast(ballot)?
+        ballot.item_sid = two
+        assert why(try whiteboard.talk.TalkApi.vote_cast(ballot)).contains("no_votes_left")
+        ballot.count = 1
+        assert whiteboard.talk.TalkApi.vote_cast(ballot)?.ballots.len() == 2
+        ballot.count = 0
+        assert whiteboard.talk.TalkApi.vote_cast(ballot)?.ballots.len() == 1
+        // As large as a number can be.
+        ballot.count = 4294967295
+        assert why(try whiteboard.talk.TalkApi.vote_cast(ballot)).contains("no_votes_left")
+        let _ = whiteboard.talk.TalkApi.vote_start(start)?
+        let all = whiteboard.talk.TalkApi.talk_open(b)?.votes
+        assert all.len() == 2 && all[0].state == .Open && all[1].state == .Closed
+        start.votes_each = 0
+        assert why(try whiteboard.talk.TalkApi.vote_start(start)).contains("1 to 99")
+        start.votes_each = 100
+        assert why(try whiteboard.talk.TalkApi.vote_start(start)).contains("1 to 99")
+    } }
+}
+
+test "who says nothing for 15 seconds is gone, and one window is there once" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let say = whiteboard.session.PresenceSay { board_sid: b.clone(), client: "one", x: 1.0, y: 1.0, view_x: 0.0, view_y: 0.0, presenting: false }
+        assert whiteboard.session.SessionApi.presence_say(say)?.len() == 1
+        say.x = 5.0
+        let still = whiteboard.session.SessionApi.presence_say(say)?
+        assert still.len() == 1 && still[0].x == 5.0
+        std.sys.Clock.Test.advance(std.time.seconds(10))
+        say.client = "two"
+        assert whiteboard.session.SessionApi.presence_say(say)?.len() == 2
+        std.sys.Clock.Test.advance(std.time.seconds(6))
+        assert [p.client.clone() for p in whiteboard.session.SessionApi.presence_say(say)?] == ["two"]
+        assert whiteboard.users.UsersApi.people(b)?.len() == 1
+        std.sys.Clock.Test.advance(std.time.seconds(16))
+        assert whiteboard.users.UsersApi.people(b)?.len() == 0
+        assert whiteboard.session.SessionApi.presence_leave(whiteboard.session.PresenceLeave { board_sid: b.clone(), client: "two" })?
+        assert !whiteboard.session.SessionApi.presence_leave(whiteboard.session.PresenceLeave { board_sid: b, client: "two" })?
+    } }
+}
+
+test "the timer runs out by itself, and tells what it was set to" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        assert !whiteboard.session.SessionApi.timer_get(b)?.running
+        let t = whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: 60 })?
+        assert t.running && t.ends_at == t.now + 60000
+        std.sys.Clock.Test.advance(std.time.seconds(59))
+        assert whiteboard.session.SessionApi.timer_get(b)?.running
+        std.sys.Clock.Test.advance(std.time.seconds(2))
+        let over = whiteboard.session.SessionApi.timer_get(b)?
+        assert !over.running && over.ends_at == 0 && over.length == 60
+        let _ = whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: 60 })?
+        assert !whiteboard.session.SessionApi.timer_stop(b)?.running
+        for bad in [0u32, 86401] { assert why(try whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: bad })).contains("1 to 86400") }
+    } }
+}
+
+test "a member is there once with one role, and a member who is taken out sees nothing" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let ann = person("aa11")
+        let ann_sid = provide { rpcbin.Caller.Is(ann) } { whiteboard.users.my_sid()? }
+        provide { rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+            let put = whiteboard.share.MemberPut { board_sid: b.clone(), user_sid: ann_sid.clone(), role: .Editor }
+            let _ = whiteboard.share.ShareApi.member_put(put)?
+            put.role = .Viewer
+            let _ = whiteboard.share.ShareApi.member_put(put)?
+            let all = whiteboard.share.ShareApi.members(b)?
+            assert all.len() == 1 && all[0].role == .Viewer
+            put.user_sid = "9999"
+            assert why(try whiteboard.share.ShareApi.member_put(put)) != ""
+        } }
+        assert opened(ann, b)?.revision == 0
+        provide { rpcbin.Caller.Is(ann) } { provide { AllDomains } {
+            assert whiteboard.board.BoardApi.boards("")?.len() == 1
+            assert whiteboard.board.BoardApi.workspaces()?.len() == 1
+        } }
+        provide { rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+            assert whiteboard.share.ShareApi.member_remove(whiteboard.share.MemberRemove { board_sid: b.clone(), user_sid: ann_sid.clone() })?
+            assert !whiteboard.share.ShareApi.member_remove(whiteboard.share.MemberRemove { board_sid: b.clone(), user_sid: ann_sid })?
+        } }
+        assert why(try opened(ann, b)).contains("not found")
+        provide { rpcbin.Caller.Is(ann) } { provide { AllDomains } {
+            assert whiteboard.board.BoardApi.boards("")?.len() == 0
+            assert whiteboard.board.BoardApi.workspaces()?.len() == 0
+        } }
+    }
+}
+
+test "a link ends at its time, and does not work when it is removed" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let make = whiteboard.share.LinkMake { board_sid: b.clone(), role: .Viewer, expires: .Some(rpcbin.Time { secs: now().to_i64() }) }
+        assert why(try whiteboard.share.ShareApi.link_make(make)).contains("in the future")
+        make.expires = .Some(rpcbin.Time { secs: now().to_i64() + 60 })
+        let l = whiteboard.share.ShareApi.link_make(make)?
+        assert !l.has_password
+        assert follow_link(person("aa11"), l.token, "") == b
+        std.sys.Clock.Test.advance(std.time.seconds(61))
+        assert follow_link(person("bb22"), l.token, "").contains("not found")
+        // Who came with it stays.
+        assert opened(person("aa11"), b)?.revision == 0
+        let again = whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: b.clone(), role: .Viewer })?
+        assert again.token != l.token && again.token.len() > 30
+        assert [x.sid.clone() for x in whiteboard.share.ShareApi.links(b)?] == [again.sid.clone(), l.sid.clone()]
+        assert whiteboard.share.ShareApi.link_remove(again.sid)?
+        assert follow_link(person("bb22"), again.token, "").contains("not found")
+        assert follow_link(person("bb22"), "s-guess", "").contains("not found")
+        make.expires = .None
+        make.password = "é".repeat(129)
+        assert why(try whiteboard.share.ShareApi.link_make(make)).contains("128")
+        make.password = "é".repeat(128)
+        let long = whiteboard.share.ShareApi.link_make(make)?
+        assert follow_link(person("bb22"), long.token, make.password) == b
+        // Two links with one password have another hash.
+        let _ = whiteboard.share.ShareApi.link_make(make)?
+        let hashes = [x.password_hash.clone() for x in store.all<whiteboard.share.Link>()? if x.password_hash != ""]
+        assert hashes.len() == 2 && hashes[0] != hashes[1] && !hashes[0].contains("é")
+    } }
+}
+
+test "a caller is one user, also with another name, and people are those of the board" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let me = whiteboard.users.UsersApi.me()?
+        assert me.identity == "box"
+        let edit = whiteboard.users.MeEdit { name: .Some(" Ana "), color: .Some("#0090ff") }
+        let now = whiteboard.users.UsersApi.me_edit(edit)?
+        assert now.name == "Ana" && now.sid == me.sid && now.avatar == me.avatar
+        assert whiteboard.users.UsersApi.me()?.name == "Ana"
+        edit.color = .Some("blue")
+        assert why(try whiteboard.users.UsersApi.me_edit(edit)).contains("#1a2b3c")
+        edit.color = .None
+        edit.name = .Some("  ")
+        assert why(try whiteboard.users.UsersApi.me_edit(edit)) != ""
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        assert whiteboard.users.UsersApi.people(b)?.len() == 0
+        let _ = drawn(b)?
+        assert follow_link(person("aa11"), link(b, .Viewer, "")?, "") == b
+        let _ = opened(person("aa11"), b)?
+        assert whiteboard.users.UsersApi.people(b)?.len() == 2
+        // A person and a router with the same key are two.
+        let peer = rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: [] }, router_key: .Some("aa11"), ends_at: rpcbin.Time { secs: 0 } }
+        assert why(try opened(peer, b)).contains("not found")
+    } }
+}
+
+test "health counts what is there, and metrics what was asked" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        let c = step(b)
+        c.remove_items = [sid_of(made.items[0])]
+        let _ = change(the_box(), c)?
+        let _ = whiteboard.board.BoardApi.board_trash(sid_of_row(new_board("test_ b", "")?.sid))?
+        let h = whiteboard.system.SystemApi.health()?
+        assert h.boards == 1 && h.items == 2 && h.workspaces == 1 && h.users == 1 && h.version == VERSION
+        whiteboard.Desk.count("a/b", 1000000, false)
+        whiteboard.Desk.count("c/d", 1000000, false)
+        whiteboard.Desk.count("c/d", 2000000, true)
+        let m = whiteboard.system.SystemApi.metrics()?
+        assert m[0].method == "c/d" && m[0].calls == 2 && m[0].errors == 1 && m[0].avg_ms == 1.5
+        assert m[1].calls == 1 && m[1].errors == 0
+    } }
+}
+
+test "what a call tells is what changed, and to the board where it did" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        assert whiteboard.Telling.told().len() == 0
+        let _ = drawn(b)?
+        let _ = change(the_box(), step(b))?
+        let told = whiteboard.Telling.told()
+        assert told.len() == 1 && told[0].board == b && told[0].name == "canvas" && told[0].json == "{\"revision\":1,\"client\":\"test\"}"
+        let _ = whiteboard.talk.TalkApi.comment_add(said_on(b, "", "", "x"))?
+        let _ = whiteboard.session.SessionApi.timer_stop(b)?
+        let _ = whiteboard.board.BoardApi.board_edit(edit(b))?
+        assert [n.name.clone() for n in whiteboard.Telling.told()] == ["canvas", "talk", "timer", "board"]
+    } }
+}

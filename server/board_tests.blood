@@ -1,0 +1,128 @@
+/// Workspaces and boards: names, order, the trash, copies.
+namespace whiteboard
+
+priv fn edit(sid: str) -> whiteboard.board.BoardEdit { whiteboard.board.BoardEdit { sid: sid.clone() } }
+priv fn why<T>(r: std.Result<T, rpcbin.Fault>) -> str { match r { .Ok(_) => "", .Err(e) => "${e.text} ${e.data ?? ""}" } }
+priv fn names(all: Vec<whiteboard.board.Board>) -> Vec<str> { [b.name.clone() for b in all] }
+
+test "a workspace has a name of its own, and takes its boards along when it goes" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let w = sid_of_row(whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "  test_ b " })?.sid)
+        let _ = whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "test_ A" })?
+        assert [x.name.clone() for x in whiteboard.board.BoardApi.workspaces()?] == ["test_ A", "test_ b"]
+        assert why(try whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "test_ b" })).contains("name_taken")
+        assert why(try whiteboard.board.BoardApi.workspace_edit(whiteboard.board.WorkspaceEdit { sid: w.clone(), name: .Some("test_ A") })).contains("name_taken")
+        assert why(try whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: " " })) != ""
+        // Its own name is not taken.
+        assert whiteboard.board.BoardApi.workspace_edit(whiteboard.board.WorkspaceEdit { sid: w.clone(), name: .Some("test_ b"), description: .Some("d") })?.description == "d"
+        let one = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: w.clone(), name: "test_ 1" })?
+        let _ = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: w.clone(), name: "test_ 2" })?
+        let _ = drawn(one.sid ?? "")?
+        let _ = whiteboard.board.BoardApi.board_trash(one.sid ?? "")?
+        assert whiteboard.board.BoardApi.workspace_remove(w)? == 2
+        assert store.sids<whiteboard.board.Board>()?.len() == 0
+        assert store.sids<whiteboard.canvas.Item>()?.len() == 0
+        assert why(try whiteboard.board.BoardApi.workspace_remove(w)).contains("not found")
+    } }
+}
+
+test "boards stand newest change first, and a star is no change" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let a = sid_of_row(new_board("test_ a", "")?.sid)
+        std.sys.Clock.Test.advance(std.time.seconds(5))
+        let b = sid_of_row(new_board("test_ b", "")?.sid)
+        std.sys.Clock.Test.advance(std.time.seconds(5))
+        assert names(whiteboard.board.BoardApi.boards("")?) == ["test_ b", "test_ a"]
+        assert whiteboard.board.BoardApi.board_star(a)?
+        assert whiteboard.board.BoardApi.board_open(a)?.starred_by == [whiteboard.users.my_sid()?]
+        assert names(whiteboard.board.BoardApi.boards("")?) == ["test_ b", "test_ a"]
+        assert !whiteboard.board.BoardApi.board_star(a)?
+        let _ = drawn(a)?
+        assert names(whiteboard.board.BoardApi.boards("")?) == ["test_ a", "test_ b"]
+        std.sys.Clock.Test.advance(std.time.seconds(5))
+        let e = edit(b)
+        e.description = .Some("new")
+        let _ = whiteboard.board.BoardApi.board_edit(e)?
+        assert names(whiteboard.board.BoardApi.boards("")?) == ["test_ b", "test_ a"]
+    } }
+}
+
+test "an edit keeps what it does not name, and moves a board to a workspace where its name is free" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let a = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ a", description: "kept" })?.sid)
+        let e = edit(a)
+        e.background = .Some(whiteboard.board.Background { color: "#102030", pattern: .Grid })
+        let x = whiteboard.board.BoardApi.board_edit(e)?
+        assert x.name == "test_ a" && x.description == "kept" && x.background.color == "#102030"
+        e.background = .Some(whiteboard.board.Background { color: "blue" })
+        assert why(try whiteboard.board.BoardApi.board_edit(e)).contains("#1a2b3c")
+        let w = sid_of_row(whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "test_ w" })?.sid)
+        let _ = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: w.clone(), name: "test_ a" })?
+        let m = edit(a)
+        m.workspace_sid = .Some(w.clone())
+        assert why(try whiteboard.board.BoardApi.board_edit(m)).contains("name_taken")
+        m.name = .Some("test_ free")
+        assert whiteboard.board.BoardApi.board_edit(m)?.workspace_sid == w
+        m.workspace_sid = .Some("9999")
+        assert why(try whiteboard.board.BoardApi.board_edit(m)).contains("not found")
+        assert whiteboard.board.BoardApi.boards(w)?.len() == 2
+    } }
+}
+
+test "a board comes back from the trash, under another name when its own is taken" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let a = sid_of_row(new_board("test_ a", "")?.sid)
+        let _ = whiteboard.board.BoardApi.board_trash(a)?
+        assert whiteboard.board.BoardApi.boards("")?.len() == 0
+        assert names(whiteboard.board.BoardApi.trash()?) == ["test_ a"]
+        assert why(try whiteboard.board.BoardApi.board_open(a)).contains("board_trashed")
+        assert why(try whiteboard.board.BoardApi.board_trash(a)).contains("board_trashed")
+        // In the trash it does not keep its name from another.
+        assert new_board("test_ a", "")?.name == "test_ a"
+        assert whiteboard.board.BoardApi.board_restore(a)?.name == "test_ a 2"
+        assert whiteboard.board.BoardApi.trash()?.len() == 0
+        assert whiteboard.board.BoardApi.board_restore(a)?.name == "test_ a 2"
+    } }
+}
+
+test "a purge takes every kind of row along" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let s = stage()?
+        let _ = store.set(whiteboard.share.Member { board_sid: s.b.clone(), user_sid: s.friend.clone(), role: .Viewer })?
+        let first = sid_of_row(whiteboard.talk.TalkApi.comment_add(said_on(s.b, s.note, "", "x"))?.sid)
+        let _ = whiteboard.talk.TalkApi.comment_add(said_on(s.b, "", first, "y"))?
+        let _ = whiteboard.talk.TalkApi.reaction_toggle(whiteboard.talk.ReactionToggle { item_sid: s.note.clone(), emoji: "x" })?
+        let c = step(s.b)
+        c.add_connectors = [line(s.note, s.map)]
+        let _ = change(the_box(), c)?
+        let _ = whiteboard.board.BoardApi.board_trash(s.b)?
+        assert whiteboard.board.BoardApi.board_purge(s.b)?
+        assert store.sids<whiteboard.canvas.Item>()?.len() == 0 && store.sids<whiteboard.canvas.Connector>()?.len() == 0
+        assert store.sids<whiteboard.talk.Comment>()?.len() == 0 && store.sids<whiteboard.talk.Reaction>()?.len() == 0 && store.sids<whiteboard.talk.Vote>()?.len() == 0
+        assert store.sids<whiteboard.share.Link>()?.len() == 0 && store.sids<whiteboard.share.Member>()?.len() == 0 && store.sids<whiteboard.session.Version>()?.len() == 0
+        assert store.sids<whiteboard.board.Board>()?.len() == 1
+    } }
+}
+
+test "a board from a template has its name, and one without a name gets one" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let t = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ retro", description: "how", is_template: true })?.sid)
+        let _ = drawn(t)?
+        let b = new_board("", t)?
+        assert b.name == "test_ retro 2" && b.description == "how" && b.made_from == t && !b.is_template
+        assert opened(the_box(), b.sid ?? "")?.items.len() == 3
+        assert new_board("", "")?.name == "Untitled Board"
+        assert new_board("  ", "")?.name == "Untitled Board 2"
+        // A change of the copy leaves the template as it is.
+        let c = step(b.sid ?? "")
+        c.remove_items = [sid_of(opened(the_box(), b.sid ?? "")?.items[0])]
+        let _ = change(the_box(), c)?
+        assert opened(the_box(), t)?.items.len() == 3
+    } }
+}

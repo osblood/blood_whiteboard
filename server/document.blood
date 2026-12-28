@@ -64,7 +64,9 @@ pub fn read_document(text: str) -> Document fails { rpcbin.Fault } {
 
 /// An id there is a number or a text.
 priv fn old_id(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
-    let .Some(v) = c.opt_field(key)? else { return "" }
+    if c.opt_field(key)? is .Some(v) { id_of(v)? } else { "" }
+}
+priv fn id_of(v: std.json.Cursor) -> str fails { std.json.Bad } {
     match v.kind()? { .Str => v.as_str()?, .Number => std.text.from_utf8_slice(v.raw()?) ?? "", _ => "" }
 }
 /// The JSON of each thing in a list; nothing when it is no list. A copy, as a cursor would point into this one.
@@ -87,18 +89,24 @@ priv fn number_in(c: Option<std.json.Cursor>, keys: Vec<str>, other: f64) -> f64
     for k in keys { if (o.opt_f64(k) ?? .None) is .Some(n) { return n } }
     other
 }
-/// A day that is none is left out: the rest of the file is still good.
+/// The day of a day or a moment. One that is none is left out: the rest of the file is still good.
 priv fn day_in(c: Option<std.json.Cursor>, key: str) -> str {
-    let day = text_in(c, [key.clone()])
+    let text = text_in(c, [key.clone()])
+    let day = if text.len() > 10 && text.byte(10) == 'T' { text[0..10].clone() } else { text }
     if (try check_day(key, day)) is .Ok(_) { day } else { "" }
 }
-priv fn color_in(c: Option<std.json.Cursor>, keys: Vec<str>) -> str { let s = text_in(c, keys); if is_color(s) { s } else { "" } }
+/// `#fff` is `#ffffff`. Another form, as `transparent`, is left to the theme.
+priv fn color_in(c: Option<std.json.Cursor>, keys: Vec<str>) -> str {
+    let s = text_in(c, keys)
+    if s.len() == 4 && s.starts_with("#") { s = "#${s[1..2]}${s[1..2]}${s[2..3]}${s[2..3]}${s[3..4]}${s[3..4]}" }
+    if is_color(s) { s } else { "" }
+}
 
 priv fn old_shape(word: str) -> whiteboard.canvas.ShapeKind {
     match word {
         "rounded" | "rounded-rect" | "rounded_rect" | "roundedRect" => .Rounded, "ellipse" | "circle" => .Ellipse, "triangle" => .Triangle,
         "diamond" => .Diamond, "parallelogram" => .Parallelogram, "pentagon" => .Pentagon, "hexagon" => .Hexagon, "star" => .Star,
-        "cylinder" => .Cylinder, "cloud" => .Cloud, "callout" => .Callout, "arrow" => .Arrow, _ => .Rectangle,
+        "cylinder" => .Cylinder, "cloud" => .Cloud, "callout" => .Callout, "arrow" => .Arrow, "cross" => .Cross, _ => .Rectangle,
     }
 }
 priv fn old_kind(word: str) -> Option<whiteboard.canvas.ItemKind> {
@@ -135,12 +143,13 @@ priv fn old_kanban(data: std.json.Cursor) -> whiteboard.canvas.Kanban fails { st
     if columns.len() == 0 { columns.push(whiteboard.canvas.KanbanColumn { id: "", title: "To do" }) }
     whiteboard.canvas.Kanban { columns }
 }
-priv fn old_drawing(data: std.json.Cursor, highlighter: bool) -> whiteboard.canvas.Drawing fails { std.json.Bad } {
+/// There the points are on the board; here they are from the top left of the item.
+priv fn old_drawing(data: std.json.Cursor, x: f64, y: f64, highlighter: bool) -> whiteboard.canvas.Drawing fails { std.json.Bad } {
     let strokes: Vec<whiteboard.canvas.Stroke> = []
     for s in all_in(data, "segments")? {
         let points: Vec<f64> = []
         let at = std.json.Cursor.new(s)
-        while at.next_elem()? is .Some(p) { points.push(p.as_f64()?) }
+        while at.next_elem()? is .Some(p) { points.push(p.as_f64()? - (if points.len() % 2 == 0 { x } else { y })) }
         if points.len() % 2 == 1 { points.truncate(points.len() - 1) }
         strokes.push(whiteboard.canvas.Stroke { points })
     }
@@ -148,7 +157,8 @@ priv fn old_drawing(data: std.json.Cursor, highlighter: bool) -> whiteboard.canv
 }
 
 /// `.None`: a kind there is no item for, as a group. Its members keep its id as their group.
-priv fn old_item(o: std.json.Cursor) -> Option<whiteboard.canvas.Item> fails { std.json.Bad } {
+priv fn old_item(o: std.json.Cursor) -> Option<whiteboard.canvas.Item> fails { std.json.Bad, rpcbin.Fault } {
+    if o.kind()? != .Object { fail store.refused("document: something in its objects is no object") }
     let me: Option<std.json.Cursor> = .Some(o)
     let .Some(kind) = old_kind(text_in(me, ["type", "obj_type"])) else { return .None }
     let data = o.opt_field("data")?
@@ -177,7 +187,7 @@ priv fn old_item(o: std.json.Cursor) -> Option<whiteboard.canvas.Item> fails { s
             i.calendar = .Some(whiteboard.canvas.Calendar { date: day_in(data, "date"), view: match text_in(data, ["view_mode", "viewMode"]) { "week" => .Week, "day" => .Day, _ => .Month } })
         },
         .Kanban => if data is .Some(d) { i.kanban = .Some(old_kanban(d)?) },
-        .Drawing => if data is .Some(d) { i.drawing = .Some(old_drawing(d, if style is .Some(s) { s.bool_or("highlighter", false)? } else { false })?) },
+        .Drawing => if data is .Some(d) { i.drawing = .Some(old_drawing(d, i.place.x, i.place.y, if style is .Some(s) { s.bool_or("highlighter", false)? } else { false })?) },
         .Mindmap => if data is .Some(d) && d.opt_field("tree")? is .Some(t) {
             let nodes: Vec<whiteboard.canvas.MindmapNode> = []
             old_nodes(t, "", mut nodes)?
@@ -191,7 +201,17 @@ priv fn old_item(o: std.json.Cursor) -> Option<whiteboard.canvas.Item> fails { s
 priv fn old_document(c: std.json.Cursor) -> Document fails { std.json.Bad, rpcbin.Fault } {
     if c.opt_field("objects")? is .None { fail store.refused("document: it has no list of objects") }
     let d = Document { version: 2, name: text_in(c.opt_field("board")?, ["name"]), background: whiteboard.board.Background {} }
-    for o in all_in(c, "objects")? { if old_item(std.json.Cursor.new(o))? is .Some(i) { d.items.push(i.clone()) } }
+    // Who is in a group stands in the group, which is no item here.
+    let group_of: Map<str, str> = Map.new()
+    for one in all_in(c, "objects")? {
+        let o = std.json.Cursor.new(one)
+        let item = old_item(o)?
+        if text_in(.Some(o), ["type", "obj_type"]) == "group" && o.opt_field("data")? is .Some(data) {
+            for m in all_in(data, "children")? { let _ = group_of.insert(id_of(std.json.Cursor.new(m))?, old_id(o, "id")?) }
+        }
+        if item is .Some(i) { d.items.push(i.clone()) }
+    }
+    for n in 0..d.items.len() { if group_of.lookup(d.items[n].sid ?? "") is .Some(g) { d.items[n].group = g.clone() } }
     for one in all_in(c, "connectors")? {
         let o = std.json.Cursor.new(one)
         let me: Option<std.json.Cursor> = .Some(o)

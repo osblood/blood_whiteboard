@@ -93,6 +93,11 @@ test "what changed since a revision, also what went, from memory and from the ro
         Desk.step(b, 5, ["x"], [])
         assert Desk.since(b, 1, 5) is .None
         assert Desk.since(b, 4, 5) is .Some(_)
+        // A step that was not written in the end gives its number to the next one, and is forgotten.
+        Desk.step(b, 5, ["y"], [])
+        let .Some(rows) = Desk.since(b, 4, 5) else { fail store.refused("nothing is known") }
+        let (items, _) = rows
+        assert items == ["y"]
     }
 }
 
@@ -158,7 +163,7 @@ priv fn as_box_canvas(b: str) needs { Box } fails { rpcbin.Fault } {
         assert m3.nodes[1].parent == root
         let under_itself = m3.nodes[1].clone()
         under_itself.parent = x_id.clone()
-        assert (try whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: m.clone(), node: under_itself })) is .Err(_)
+        assert why(try whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: m.clone(), node: under_itself })).contains("under itself")
         let cut = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: m.clone(), id: x_id })?
         let .Some(m4) = cut.mindmap else { fail store.refused("no mindmap") }
         assert m4.nodes.len() == 2

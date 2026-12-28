@@ -3,6 +3,8 @@
 ///     work wait SERVICE      until it answers
 ///     work steps SERVICE     every kind of work once, with its live events
 ///     work many SERVICE N    N steps on one board by 16 people at once
+///     work rest SERVICE      every method that `steps` does not call, so each goes over the wire
+///     work stays SERVICE     writes a board, or finds it again: before and after a restart
 ///     work crash SERVICE     steps until the server is killed, and looks what was lost
 ///     work purge SERVICE     takes all boards out for good
 namespace work
@@ -10,7 +12,7 @@ namespace work
 priv const PEOPLE: u64 = 16
 
 pub bundle All = {
-    whiteboard.board.BoardApi, whiteboard.canvas.CanvasApi, whiteboard.canvas.CanvasRows, whiteboard.session.SessionApi, whiteboard.share.ShareApi, whiteboard.share.ShareRows, whiteboard.system.SystemApi, whiteboard.talk.TalkApi,
+    whiteboard.board.BoardApi, whiteboard.canvas.CanvasApi, whiteboard.canvas.CanvasRows, whiteboard.session.SessionApi, whiteboard.share.ShareApi, whiteboard.share.ShareRows, whiteboard.system.SystemApi, whiteboard.talk.TalkApi, whiteboard.users.UsersApi,
 }
 
 priv fn must(good: bool, text: str) fails { rpcbin.Fault } { if !good { fail wrong(text) } }
@@ -122,6 +124,79 @@ priv fn heard_in_time(peer: rpcbin.Peer, b: str) -> bool needs { std.sys.Net, st
     }
 }
 
+/// A step with a mistake at its end: nothing of it is there, and nobody hears of it.
+priv fn whole_or_not(b: str) needs { All } fails { rpcbin.Fault } {
+    let was = whiteboard.canvas.CanvasApi.canvas_open(b)?
+    let c = pair(b)
+    c.edit_items = [whiteboard.canvas.ItemEdit { sid: "9999", text: .Some("no") }]
+    must((try whiteboard.canvas.CanvasApi.canvas_change(c)) is .Err(_), "a step with a mistake was done")?
+    let now = whiteboard.canvas.CanvasApi.canvas_open(b)?
+    must(now.revision == was.revision && now.items.len() == was.items.len() && now.connectors.len() == was.connectors.len(), "a refused step left something")?
+    let good = whiteboard.canvas.CanvasApi.canvas_change(pair(b))?
+    must(good.revision == was.revision + 1, "a refused step took a revision")?
+    must(whiteboard.canvas.CanvasApi.canvas_since(whiteboard.canvas.Since { board_sid: b.clone(), revision: was.revision })?.items.len() == 2, "canvas_since tells of a refused step")?
+}
+
+priv fn rest() needs { All } fails { rpcbin.Fault } {
+    let w = sid_of(whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "test_ rest" })?.sid)
+    must(whiteboard.board.BoardApi.workspace_edit(whiteboard.board.WorkspaceEdit { sid: w.clone(), description: .Some("d") })?.name == "test_ rest", "an edit lost the name")?
+    must(whiteboard.board.BoardApi.workspaces()?.any { x => sid_of(x.sid) == w }, "the workspace is not there")?
+    let b = sid_of(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: w.clone(), name: "test_ rest" })?.sid)
+    whole_or_not(b)?
+    must(whiteboard.board.BoardApi.board_star(b)?, "no star")?
+    must(whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: b.clone(), description: .Some("d"), background: .Some(whiteboard.board.Background { color: "#102030", pattern: .Grid }) })?.background.pattern == .Grid, "no grid")?
+    must(whiteboard.board.BoardApi.board_open(b)?.starred_by.len() == 1, "the star is gone")?
+    let c = step(b)
+    c.add_items = [item(.Kanban, "k"), item(.Calendar, "c")]
+    let made = whiteboard.canvas.CanvasApi.canvas_change(c)?
+    let k = whiteboard.canvas.CanvasApi.column_put(whiteboard.canvas.ColumnPut { item_sid: sid_of(made.items[0].sid), column: whiteboard.canvas.KanbanColumn { id: "", title: "later" } })?
+    let .Some(kanban) = k.kanban else { fail wrong("no kanban") }
+    must(kanban.columns.len() == 4, "no new column")?
+    let _ = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: sid_of(made.items[0].sid), id: kanban.columns[3].id.clone() })?
+    let day = whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: sid_of(made.items[1].sid), event: whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "e", color: "" } })?
+    must(day.calendar is .Some(_), "no calendar")?
+    let said_it = whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: "", parent_sid: "", text: "test_" })?
+    must(whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: sid_of(said_it.sid), resolved: .Some(true) })?.resolved, "not resolved")?
+    must(whiteboard.talk.TalkApi.comment_remove(sid_of(said_it.sid))? == 1, "the comment stayed")?
+    let me = whiteboard.users.UsersApi.me()?
+    must(whiteboard.users.UsersApi.me_edit(whiteboard.users.MeEdit { name: .Some("Test") })?.sid == me.sid, "another user after an edit")?
+    must(whiteboard.users.UsersApi.people(b)?.len() == 1, "who made it is not there")?
+    let put = whiteboard.share.ShareApi.member_put(whiteboard.share.MemberPut { board_sid: b.clone(), user_sid: sid_of(me.sid), role: .Editor })?
+    must(put.role == .Editor && whiteboard.share.ShareApi.members(b)?.len() == 1, "no member")?
+    must(whiteboard.share.ShareApi.member_remove(whiteboard.share.MemberRemove { board_sid: b.clone(), user_sid: sid_of(me.sid) })?, "the member stayed")?
+    let l = whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: b.clone(), role: .Editor, expires: .Some(rpcbin.Time { secs: 4102444800 }) })?
+    must(whiteboard.share.ShareApi.links(b)?.len() == 1 && l.expires is .Some(_), "no link")?
+    must(whiteboard.share.ShareApi.link_remove(l.sid)?, "the link stayed")?
+    let _ = whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: 60 })?
+    must(whiteboard.session.SessionApi.timer_get(b)?.running && !whiteboard.session.SessionApi.timer_stop(b)?.running, "the timer")?
+    let _ = whiteboard.session.SessionApi.presence_say(whiteboard.session.PresenceSay { board_sid: b.clone(), client: "test" })?
+    must(whiteboard.session.SessionApi.presence_leave(whiteboard.session.PresenceLeave { board_sid: b.clone(), client: "test" })?, "nobody left")?
+    must(whiteboard.session.SessionApi.versions(b)?.len() == 0, "a version of nobody")?
+    let _ = whiteboard.board.BoardApi.board_trash(b)?
+    must(whiteboard.board.BoardApi.trash()?.len() == 1 && whiteboard.board.BoardApi.board_restore(b)?.trashed_at is .None, "the trash")?
+    must(whiteboard.board.BoardApi.workspace_remove(w)? == 1, "the board stayed")?
+    must(whiteboard.system.SystemApi.ping()? && whiteboard.system.SystemApi.health()?.version == whiteboard.VERSION, "its health")?
+    let calls = whiteboard.system.SystemApi.metrics()?
+    must(calls.any { m => m.method == "canvas/canvas_change" && m.errors >= 1 && m.calls > m.errors }, "the refused step is not counted")?
+}
+
+/// The first time it writes a board; the second time it must be as it was.
+priv fn stays() needs { All } fails { rpcbin.Fault } {
+    let all = whiteboard.board.BoardApi.boards("")?.filter { b => b.name == "test_ stays" }
+    if all.len() == 0 {
+        let b = board("test_ stays")?
+        let _ = undo(b)?
+        return ()
+    }
+    let b = sid_of(all[0].sid)
+    let now = whiteboard.canvas.CanvasApi.canvas_open(b)?
+    must(now.items.len() == 4 && now.connectors.len() == 1 && now.revision == all[0].revision, "not all is there after a restart")?
+    // Nothing is in memory now: the rows themselves say what changed.
+    let new = whiteboard.canvas.CanvasApi.canvas_since(whiteboard.canvas.Since { board_sid: b.clone(), revision: now.revision - 1 })?
+    must(new.items.len() == 1 && new.connectors.len() == 1, "canvas_since after a restart")?
+    must(whiteboard.canvas.CanvasApi.canvas_change(pair(b))?.revision == now.revision + 1, "the revision began again")?
+}
+
 priv fn all_work(b: str) needs { All } fails { rpcbin.Fault } {
     let sids = undo(b)?
     talk(b, sids[0], sids[1])?
@@ -219,10 +294,12 @@ priv fn run(what: str, service: str, n: u64) needs { std.sys.Net, std.sys.Env, s
     let peer = peer_of(service)?
     provide {
         whiteboard.board.BoardApi.Remote(peer), whiteboard.canvas.CanvasApi.Remote(peer), whiteboard.canvas.CanvasRows.Remote(peer), whiteboard.session.SessionApi.Remote(peer),
-        whiteboard.share.ShareApi.Remote(peer), whiteboard.share.ShareRows.Remote(peer), whiteboard.system.SystemApi.Remote(peer), whiteboard.talk.TalkApi.Remote(peer),
+        whiteboard.share.ShareApi.Remote(peer), whiteboard.share.ShareRows.Remote(peer), whiteboard.system.SystemApi.Remote(peer), whiteboard.talk.TalkApi.Remote(peer), whiteboard.users.UsersApi.Remote(peer),
     } {
         match what {
             "steps" => steps(peer)?,
+            "rest" => rest()?,
+            "stays" => stays()?,
             "many" => std.sys.Stdio.eprintln("   ${many(peer, n)?} steps, each its own revision"),
             "crash" => std.sys.Stdio.eprintln("   ${crash(peer)?} answered steps are there whole"),
             "purge" => std.sys.Stdio.eprintln("   ${purge()?} boards purged"),
@@ -234,7 +311,7 @@ priv fn run(what: str, service: str, n: u64) needs { std.sys.Net, std.sys.Env, s
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if args.len() < 2 { std.sys.Stdio.eprintln("work wait | steps | many | crash | purge SERVICE [N]"); return 2 }
+        if args.len() < 2 { std.sys.Stdio.eprintln("work wait | steps | rest | stays | many | crash | purge SERVICE [N]"); return 2 }
         try { run(args[0], args[1], if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 1600 })?; 0 } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
     }
 }

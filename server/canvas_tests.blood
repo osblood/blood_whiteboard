@@ -1,0 +1,221 @@
+/// Changing a board: each field, each limit, each kind of part.
+namespace whiteboard
+
+priv fn put_one(b: str, i: whiteboard.canvas.Item) -> str needs { Box } { let c = step(b); c.add_items = [i.clone()]; refusal(the_box(), c) }
+
+test "an edit changes what it names and nothing else" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        let was = made.items[0].clone()
+        let e = whiteboard.canvas.ItemEdit { sid: sid_of(was) }
+        e.z = .Some(9.0)
+        e.look = .Some(whiteboard.canvas.Look { fill: "#abcdef", bold: true, opacity: 0.5 })
+        e.locked = .Some(true)
+        e.group = .Some("g")
+        e.link = .Some("https://example.com")
+        let c = step(b)
+        c.edit_items = [e]
+        c.edit_connectors = [whiteboard.canvas.ConnectorEdit { sid: sid_of_row(made.connectors[0].sid), label: .Some("yes"), route: .Some(.Elbow), dash: .Some(.Dotted) }]
+        let got = change(the_box(), c)?
+        let now = got.items[0].clone()
+        assert now.z == 9.0 && now.look.fill == "#abcdef" && now.look.bold && now.locked && now.group == "g" && now.link == "https://example.com"
+        assert now.text == was.text && now.frame_sid == was.frame_sid && now.place.width == was.place.width && now.author == was.author
+        assert now.revision == 2 && got.revision == 2
+        let line_now = got.connectors[0].clone()
+        assert line_now.label == "yes" && line_now.route == .Elbow && line_now.r#from.item_sid == made.connectors[0].r#from.item_sid
+        // The one that was not named keeps its revision, and stands behind now.
+        let all = opened(the_box(), b)?
+        assert all.items[2].text == "one"
+        assert all.items[0].revision == 1
+    }
+}
+
+test "a step without a change makes no revision, and one with a mistake leaves nothing" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        assert change(the_box(), step(b))?.revision == 1
+        let c = step(b)
+        c.add_items = [item(.Sticky, "good", "")]
+        c.edit_items = [whiteboard.canvas.ItemEdit { sid: "9999", text: .Some("bad") }]
+        let whole: std.Result<whiteboard.canvas.Changed, rpcbin.Fault> = try { in_one_go(c)? }
+        assert whole is .Err(_)
+        let now = opened(the_box(), b)?
+        assert now.items.len() == 3 && now.revision == 1
+        // And the next step has the number that the bad one did not use.
+        let d = step(b)
+        d.remove_items = [sid_of(made.items[1])]
+        assert change(the_box(), d)?.revision == 2
+        assert since(b, 1)?.items.len() == 1
+    }
+}
+/// As the server does it: in the transaction of the call.
+priv fn in_one_go(c: whiteboard.canvas.Change) -> whiteboard.canvas.Changed needs { Box } fails { rpcbin.Fault } {
+    try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { change(the_box(), c)? } }? } catch { rpcbin.Fault { text, .. } => fail store.refused(text), e => fail store.broken(e) }
+}
+
+test "two people who remove the same thing are both right, and an edit of a line that is gone does nothing" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        let c = step(b)
+        c.remove_items = [sid_of(made.items[0])]
+        assert change(the_box(), c)?.removed_items.len() == 1
+        let again = change(the_box(), c)?
+        assert again.removed_items.len() == 0 && again.revision == 2
+        let e = step(b)
+        e.edit_connectors = [whiteboard.canvas.ConnectorEdit { sid: sid_of_row(made.connectors[0].sid), label: .Some("x") }]
+        assert refusal(the_box(), e) == ""
+        // A line cannot come back without its item.
+        let r = step(b)
+        r.restore_connectors = [sid_of_row(made.connectors[0].sid)]
+        assert refusal(the_box(), r).contains("no item")
+    }
+}
+
+test "a thing of another board cannot be touched, or used" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let a = sid_of_row(new_board("test_ a", "")?.sid)
+        let b = sid_of_row(new_board("test_ b", "")?.sid)
+        let there = drawn(a)?
+        let (note, frame, wire) = (sid_of(there.items[0]), sid_of(there.items[2]), sid_of_row(there.connectors[0].sid))
+        let (e, r, w, l, f, k) = (step(b), step(b), step(b), step(b), step(b), step(b))
+        e.edit_items = [whiteboard.canvas.ItemEdit { sid: note.clone(), text: .Some("mine") }]
+        r.remove_items = [note.clone()]
+        w.restore_items = [note.clone()]
+        l.add_connectors = [line(note, "")]
+        f.add_items = [item(.Sticky, "x", frame)]
+        k.remove_connectors = [wire]
+        for c in [e, r, w, l, f, k] { assert refusal(the_box(), c) != "" }
+        assert opened(the_box(), a)?.items.len() == 3
+        assert opened(the_box(), b)?.items.len() == 0
+    }
+}
+
+test "every limit of an item holds" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let i = item(.Sticky, "x", "")
+        i.place.width = -1.0
+        assert put_one(b, i).contains("below 0")
+        i.place.width = 1.0
+        i.place.x = 1.0 / 0.0
+        assert put_one(b, i).contains("x: a number")
+        i.place.x = 0.0 / 0.0
+        assert put_one(b, i).contains("x: a number")
+        i.place.x = 0.0
+        i.look.opacity = 1.5
+        assert put_one(b, i).contains("opacity")
+        i.look.opacity = 1.0
+        i.look.font_size = 0.0
+        assert put_one(b, i).contains("font_size")
+        i.look.font_size = 16.0
+        i.look.stroke_width = 201.0
+        assert put_one(b, i).contains("stroke_width")
+        i.look.stroke_width = 0.0
+        i.text = "a".repeat(200001)
+        assert put_one(b, i).contains("text")
+        i.text = "a".repeat(200000)
+        assert put_one(b, i) == ""
+        let d = item(.Drawing, "", "")
+        d.drawing = .Some(whiteboard.canvas.Drawing { strokes: [whiteboard.canvas.Stroke { points: [1.0, 2.0, 3.0] }] })
+        assert put_one(b, d).contains("an x and a y")
+        let c = item(.Calendar, "", "")
+        c.calendar = .Some(whiteboard.canvas.Calendar { date: "2026-02-30" })
+        assert put_one(b, c).contains("not a day")
+        let k = item(.Kanban, "", "")
+        k.kanban = .Some(whiteboard.canvas.Kanban { columns: [whiteboard.canvas.KanbanColumn { id: "1", title: "a" }, whiteboard.canvas.KanbanColumn { id: "1", title: "b" }] })
+        assert put_one(b, k).contains("there twice")
+        k.kanban = .Some(whiteboard.canvas.Kanban { columns: [] })
+        assert put_one(b, k).contains("at least one")
+        let s = step(b)
+        s.add_items = [item(.Sticky, "x", "")]
+        s.add_connectors = [line("new:0", "new:0")]
+        assert refusal(the_box(), s).contains("same item")
+        s.add_connectors = [line("new:x", "")]
+        assert refusal(the_box(), s).contains("comes a number")
+    }
+}
+
+test "each kind is made with what it needs" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let c = step(b)
+        c.add_items = [item(.Sticky, "", ""), item(.Text, "", ""), item(.Shape, "", ""), item(.Document, "", ""), item(.Frame, "", ""), item(.Drawing, "", ""), item(.Image, "", ""), item(.Emoji, "", ""), item(.Kanban, "", ""), item(.Mindmap, "", ""), item(.Calendar, "", ""), item(.Webpage, "", "")]
+        let all = change(the_box(), c)?.items
+        assert all.len() == 12
+        for i in all {
+            assert (i.drawing is .Some(_)) == (i.kind == .Drawing)
+            assert (i.frame is .Some(_)) == (i.kind == .Frame)
+            assert (i.kanban is .Some(_)) == (i.kind == .Kanban)
+            assert (i.mindmap is .Some(_)) == (i.kind == .Mindmap)
+            assert (i.calendar is .Some(_)) == (i.kind == .Calendar)
+        }
+        // A frame is not in a frame.
+        assert put_one(b, item(.Frame, "", sid_of(all[4]))).contains("not in another frame")
+    }
+}
+
+test "a column keeps its cards when it is changed or moved, and has a limit" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let c = step(b)
+        c.add_items = [item(.Kanban, "k", ""), item(.Sticky, "s", "")]
+        let made = change(the_box(), c)?
+        let k = sid_of(made.items[0])
+        let .Some(first) = made.items[0].kanban.clone() else { fail store.refused("no kanban") }
+        let ids = [x.id.clone() for x in first.columns]
+        let card = whiteboard.canvas.KanbanCard { id: "", title: "c", deadline: "2026-12-31", tags: ["a"] }
+        let _ = whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: ids[0].clone(), card: card.clone() })?
+        // Renamed with room for one, and put last. What the caller says of its cards does not count.
+        let i = whiteboard.canvas.CanvasApi.column_put(whiteboard.canvas.ColumnPut { item_sid: k.clone(), column: whiteboard.canvas.KanbanColumn { id: ids[0].clone(), title: "Now", limit: 1 }, index: .Some(9) })?
+        let .Some(now) = i.kanban else { fail store.refused("no kanban") }
+        assert [x.id.clone() for x in now.columns] == [ids[1].clone(), ids[2].clone(), ids[0].clone()]
+        assert now.columns[2].title == "Now" && now.columns[2].cards.len() == 1
+        assert why(try whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: ids[0].clone(), card: card.clone() })).contains("column_full")
+        // One that is in it can still be changed.
+        let same = now.columns[2].cards[0].clone()
+        same.done = true
+        let _ = whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: ids[0].clone(), card: same.clone() })?
+        card.deadline = "soon"
+        assert why(try whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: ids[1].clone(), card: card.clone() })).contains("not a day")
+        card.id = "77"
+        assert why(try whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: ids[1].clone(), card: card.clone() })).contains("not found")
+        for id in [ids[1].clone(), ids[2].clone()] { let _ = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: k.clone(), id: id.clone() })? }
+        assert why(try whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: k.clone(), id: ids[0].clone() })).contains("at least one")
+        let bare = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: k.clone(), id: same.id.clone() })?
+        let .Some(last) = bare.kanban else { fail store.refused("no kanban") }
+        assert last.columns[0].cards.len() == 0
+        assert why(try whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: sid_of(made.items[1]), id: "1" })).contains("no parts")
+        assert why(try whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: sid_of(made.items[1]), column_id: "1", card })).contains("no kanban")
+    } }
+}
+
+test "events of a calendar are put, changed and removed" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let c = step(sid_of_row(new_board("test_ a", "")?.sid))
+        c.add_items = [item(.Calendar, "c", "")]
+        let k = sid_of(change(the_box(), c)?.items[0])
+        let e = whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "party", color: "" }
+        let .Some(one) = whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: k.clone(), event: e.clone() })?.calendar else { fail store.refused("no calendar") }
+        e.id = one.events[0].id.clone()
+        assert e.id != ""
+        e.date = "2027-01-01"
+        let .Some(two) = whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: k.clone(), event: e.clone() })?.calendar else { fail store.refused("no calendar") }
+        assert two.events.len() == 1 && two.events[0].date == "2027-01-01"
+        e.date = ""
+        assert why(try whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: k.clone(), event: e.clone() })).contains("has a date")
+        let .Some(none) = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: k.clone(), id: e.id.clone() })?.calendar else { fail store.refused("no calendar") }
+        assert none.events.len() == 0
+        assert why(try whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: k, id: e.id.clone() })).contains("not found")
+    } }
+}

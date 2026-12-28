@@ -29,4 +29,4 @@ its kind.
 | a mindmap is a tree in a tree | a flat list, each node with its parent | a node can be changed by its id |
 
 A file that hero_whiteboard exported can be imported. Kinds that are not known here are left out, and so is a
-connector that misses an end.
+connector that misses an end. A group becomes the same word in `group` of its members.

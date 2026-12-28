@@ -25,6 +25,7 @@ Board = {
   author:        str                # user sid; set by the server
   starred_by:    [str]              # user sids
   revision:      u64                # counts each change of the canvas; set by the server
+  changed_at:    u64    # s since 1970; a star is no change. Set by the server
   trashed_at?:   otime              # ?=not in the trash
 }
 

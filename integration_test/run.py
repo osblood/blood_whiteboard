@@ -21,6 +21,10 @@ def work(title, what, *more):
     print(f"   {round((time.time() - start) * 1000)} ms", flush=True)
 
 
+def pid():
+    return subprocess.run(["pgrep", "-xf", "--", SERVER], capture_output=True, text=True).stdout.strip()
+
+
 def kill():
     time.sleep(1.5)
     subprocess.run(["pkill", "-9", "-xf", "--", SERVER], check=True)
@@ -32,7 +36,19 @@ def steps():
     proc("service", "start", NAME)
     work("1. hero_proc starts the server", "wait")
     work("2. every kind of work, with its live events", "steps")
+    work("   and every other method once", "rest")
     work("3. 16 people on one board", "many", "1600")
+    work("   a board that has to stay", "stays")
+    was = pid()
+    proc("service", "restart", NAME)
+    for _ in range(100):
+        if pid() not in ("", was):
+            break
+        time.sleep(0.05)
+    else:
+        raise RuntimeError("the server was not started again")
+    work("   the server is started again", "wait")
+    work("   and the board is as it was", "stays")
     k = threading.Thread(target=kill)
     k.start()
     work("4. the server is killed while it writes, and hero_proc starts it again", "crash")

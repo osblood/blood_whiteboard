@@ -3,7 +3,7 @@
 
 ItemKind = "sticky" | "text" | "shape" | "document" | "frame" | "drawing" | "image" | "emoji" | "kanban" | "mindmap" | "calendar" | "webpage"
 
-ShapeKind = "rectangle" | "rounded" | "ellipse" | "triangle" | "diamond" | "parallelogram" | "pentagon" | "hexagon" | "star" | "cylinder" | "cloud" | "callout" | "arrow"
+ShapeKind = "rectangle" | "rounded" | "ellipse" | "triangle" | "diamond" | "parallelogram" | "pentagon" | "hexagon" | "star" | "cylinder" | "cloud" | "callout" | "arrow" | "cross"
 
 LineDash = "solid" | "dashed" | "dotted"
 HorizontalAlign = "left" | "center" | "right"
