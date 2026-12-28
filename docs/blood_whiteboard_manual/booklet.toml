@@ -1,0 +1,16 @@
+title    = "Blood Whiteboard"
+subtitle = "The contract, the rules behind it, and how to call it"
+author   = "OurWorld Engineering"
+date     = "December 2026"
+template = "clean-eu"
+formats  = ["pdf", "ebook"]
+tags     = ["lhumina", "specs", "blood"]
+
+[input]
+sort      = "alphabetical"
+recursive = true
+
+[toc]
+enabled = true
+depth   = 2
+title   = "Blood Whiteboard"

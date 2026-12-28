@@ -1,0 +1,89 @@
+# blood_whiteboard.board — workspaces and the boards in them
+# What stands on a board is in `canvas`; who may open it in `share`.
+
+# Workspace [rootobject]
+Workspace = {
+  name:        str @nonblank @index # unique
+  description: str
+}
+
+BackgroundPattern = "dots" | "grid" | "lines" | "plain"
+
+Background = {
+  color:   str                      # hex; ""=that of the theme
+  pattern: BackgroundPattern = "dots"
+}
+
+# Board [rootobject]
+Board = {
+  workspace_sid: str @ref(Workspace) @index
+  name:          str @nonblank @index # unique in its workspace, among boards that are not in the trash
+  description:   str
+  background:    Background
+  is_template:   bool @index
+  made_from:     str                # sid of the board or template it was copied from; ""=none
+  author:        str                # user sid; set by the server
+  starred_by:    [str]              # user sids
+  revision:      u64                # counts each change of the canvas; set by the server
+  trashed_at?:   otime              # ?=not in the trash
+}
+
+WorkspaceMake = {
+  name:        str @nonblank
+  description: str
+}
+
+# ?=keep
+WorkspaceEdit = {
+  sid:          str
+  name?:        str
+  description?: str
+}
+
+BoardMake = {
+  workspace_sid: str # ""=the default workspace, made when there is none
+  name:          str # ""="Untitled Board"; a taken name gets a number
+  description:   str
+  from_sid:      str # copy of this board or template, with all on it; ""=empty
+  is_template:   bool
+}
+
+# ?=keep
+BoardEdit = {
+  sid:            str
+  name?:          str
+  description?:   str
+  workspace_sid?: str
+  background?:    Background
+  is_template?:   bool
+}
+
+BoardImport = {
+  workspace_sid: str # ""=the default workspace
+  name:          str # ""=the name in the document
+  document:      str # JSON of board_export, or version 1 of hero_whiteboard
+}
+
+service BoardService {
+  version:     "0.1.0"
+  description: "Workspaces and boards: make, find, copy, trash, export and import."
+
+  workspaces() -> [Workspace] @readonly               # by name
+  workspace_make(req: WorkspaceMake) -> Workspace
+  workspace_edit(req: WorkspaceEdit) -> Workspace
+  workspace_remove(workspace_sid: str) -> u32         # with all its boards, for good; how many boards
+
+  boards(workspace_sid: str) -> [Board] @readonly     # newest change first; ""=of all workspaces
+  board_open(board_sid: str) -> Board @readonly
+  board_make(req: BoardMake) -> Board
+  board_edit(req: BoardEdit) -> Board
+  board_star(board_sid: str) -> bool                  # on or off for the caller; true=starred now
+
+  trash() -> [Board] @readonly                        # last trashed first
+  board_trash(board_sid: str) -> Board
+  board_restore(board_sid: str) -> Board              # a taken name gets a number
+  board_purge(board_sid: str) -> bool                 # for good; only from the trash
+
+  board_export(board_sid: str) -> str @readonly       # JSON, version 2
+  board_import(req: BoardImport) -> Board
+}

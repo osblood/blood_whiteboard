@@ -1,0 +1,208 @@
+/// A board as one JSON text. Copy, export, import and versions all go this one way.
+///
+/// Version 2 is ours: rows as they are, where `sid` only says which row another one means.
+/// Version 1 is that of hero_whiteboard; it can only be read.
+namespace whiteboard
+
+@derive(std.Json)
+pub struct Document {
+    pub version: u64,
+    pub name: str,
+    pub description: str = "",
+    pub background: whiteboard.board.Background,
+    pub items: Vec<whiteboard.canvas.Item> = [],
+    pub connectors: Vec<whiteboard.canvas.Connector> = [],
+}
+
+pub fn document_of(b: whiteboard.board.Board) -> Document needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let sid = b.sid ?? ""
+    Document { version: 2, name: b.name.clone(), description: b.description.clone(), background: b.background.clone(), items: whiteboard.canvas.items_on(sid)?, connectors: whiteboard.canvas.connectors_on(sid)? }
+}
+
+/// Puts all of a document on a board, as new rows. Gives how many items.
+pub fn Document.put_on(d: Document, board: whiteboard.board.Board) -> u64 needs { Work } fails { rpcbin.Fault } {
+    let s = whiteboard.canvas.Step.begin(board)?
+    d.add_to(mut s)?
+    let _ = whiteboard.canvas.Step.finish(move s, "")?
+    d.items.len()
+}
+
+/// The same in a step that does more. Names inside the document become `new:<n>`; one that means nothing is left out.
+pub fn Document.add_to(d: Document, mut s: whiteboard.canvas.Step) needs { Work } fails { rpcbin.Fault } {
+    let new: Map<str, str> = Map.new()
+    for i in 0..d.items.len() { let _ = new.insert((d.items[i].sid ?? "").clone(), "new:$i") }
+    let items: Vec<whiteboard.canvas.Item> = []
+    for x in d.items {
+        let i = x.clone()
+        i.frame_sid = new.lookup(x.frame_sid) ?? ""
+        items.push(i)
+    }
+    let connectors: Vec<whiteboard.canvas.Connector> = []
+    for x in d.connectors {
+        let c = x.clone()
+        // An end on an item that is not in the document has no place to go.
+        if (c.r#from.item_sid != "" && !new.contains(c.r#from.item_sid)) || (c.to.item_sid != "" && !new.contains(c.to.item_sid)) { continue }
+        c.r#from.item_sid = new.lookup(x.r#from.item_sid) ?? ""
+        c.to.item_sid = new.lookup(x.to.item_sid) ?? ""
+        connectors.push(c)
+    }
+    let _ = s.add(items, connectors)?
+}
+
+pub fn read_document(text: str) -> Document fails { rpcbin.Fault } {
+    let bytes = std.bytes.of_str(text)
+    let c = std.json.Cursor.new(bytes)
+    let version = c.opt_u64("version") catch { _ => fail store.refused("document: it is not valid JSON") }
+    match version ?? 0 {
+        1 => old_document(c) catch { rpcbin.Fault { text: why, .. } => fail store.refused(why), std.json.Bad { .. } => fail store.refused("document: it is not a board of hero_whiteboard") },
+        2 => std.json.decode<Document>(text) catch { b => fail store.refused("document: ${b.format()}") },
+        _ => fail store.refused("document: version 1 and 2 can be read, and this is another one"),
+    }
+}
+
+// ── version 1, of hero_whiteboard ───────────────────────────────────────────
+
+/// An id there is a number or a text.
+priv fn old_id(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    let .Some(v) = c.opt_field(key)? else { return "" }
+    match v.kind()? { .Str => v.as_str()?, .Number => std.text.from_utf8_slice(v.raw()?) ?? "", _ => "" }
+}
+/// The JSON of each thing in a list; nothing when it is no list. A copy, as a cursor would point into this one.
+priv fn all_in(c: std.json.Cursor, key: str) -> Vec<Vec<u8>> fails { std.json.Bad } {
+    let out: Vec<Vec<u8>> = []
+    let .Some(list) = c.opt_field(key)? else { return out }
+    if list.kind()? != .Array { return out }
+    let at = list
+    while at.next_elem()? is .Some(x) { out.push(x.raw()?.to_vec()) }
+    out
+}
+/// The first of these fields that has a text.
+priv fn text_in(c: Option<std.json.Cursor>, keys: Vec<str>) -> str {
+    let .Some(o) = c else { return "" }
+    for k in keys { if (o.opt_str(k) ?? .None) is .Some(s) && s != "" { return s.clone() } }
+    ""
+}
+priv fn number_in(c: Option<std.json.Cursor>, keys: Vec<str>, other: f64) -> f64 {
+    let .Some(o) = c else { return other }
+    for k in keys { if (o.opt_f64(k) ?? .None) is .Some(n) { return n } }
+    other
+}
+/// A day that is none is left out: the rest of the file is still good.
+priv fn day_in(c: Option<std.json.Cursor>, key: str) -> str {
+    let day = text_in(c, [key.clone()])
+    if (try check_day(key, day)) is .Ok(_) { day } else { "" }
+}
+priv fn color_in(c: Option<std.json.Cursor>, keys: Vec<str>) -> str { let s = text_in(c, keys); if is_color(s) { s } else { "" } }
+
+priv fn old_shape(word: str) -> whiteboard.canvas.ShapeKind {
+    match word {
+        "rounded" | "rounded-rect" | "rounded_rect" | "roundedRect" => .Rounded, "ellipse" | "circle" => .Ellipse, "triangle" => .Triangle,
+        "diamond" => .Diamond, "parallelogram" => .Parallelogram, "pentagon" => .Pentagon, "hexagon" => .Hexagon, "star" => .Star,
+        "cylinder" => .Cylinder, "cloud" => .Cloud, "callout" => .Callout, "arrow" => .Arrow, _ => .Rectangle,
+    }
+}
+priv fn old_kind(word: str) -> Option<whiteboard.canvas.ItemKind> {
+    match word {
+        "sticky" => .Some(.Sticky), "text" => .Some(.Text), "shape" => .Some(.Shape), "document" => .Some(.Document), "frame" => .Some(.Frame),
+        "calendar" => .Some(.Calendar), "kanban" => .Some(.Kanban), "mindmap" => .Some(.Mindmap), "webframe" => .Some(.Webpage), "emoji" => .Some(.Emoji),
+        "image" => .Some(.Image), "drawing" => .Some(.Drawing), _ => .None,
+    }
+}
+
+priv fn old_nodes(c: std.json.Cursor, parent: str, mut out: Vec<whiteboard.canvas.MindmapNode>) fails { std.json.Bad } {
+    let id = "${out.len() + 1}"
+    let me: Option<std.json.Cursor> = .Some(c)
+    let about = text_in(me, ["description"])
+    let note = text_in(me, ["note", "comment"])
+    out.push(whiteboard.canvas.MindmapNode {
+        id: id.clone(), parent: parent.clone(), text: text_in(me, ["text"]), color: color_in(me, ["color"]), link: text_in(me, ["link"]),
+        notes: if about != "" && note != "" { "$about\n\n$note" } else { "$about$note" }, collapsed: c.bool_or("collapsed", false)?,
+    })
+    for n in all_in(c, "children")? { old_nodes(std.json.Cursor.new(n), id, mut out)? }
+}
+priv fn old_kanban(data: std.json.Cursor) -> whiteboard.canvas.Kanban fails { std.json.Bad } {
+    let columns: Vec<whiteboard.canvas.KanbanColumn> = []
+    for column in all_in(data, "columns")? {
+        let c = std.json.Cursor.new(column)
+        let cards: Vec<whiteboard.canvas.KanbanCard> = []
+        for card in all_in(c, "cards")? {
+            let k = std.json.Cursor.new(card)
+            let tags = [std.json.Cursor.new(w).as_str()? for w in all_in(k, "tags")?]
+            cards.push(whiteboard.canvas.KanbanCard { id: "", title: text_in(.Some(k), ["text"]), notes: text_in(.Some(k), ["description"]), deadline: day_in(.Some(k), "deadline"), tags })
+        }
+        columns.push(whiteboard.canvas.KanbanColumn { id: "", title: text_in(.Some(c), ["title"]), color: color_in(.Some(c), ["color"]), cards })
+    }
+    if columns.len() == 0 { columns.push(whiteboard.canvas.KanbanColumn { id: "", title: "To do" }) }
+    whiteboard.canvas.Kanban { columns }
+}
+priv fn old_drawing(data: std.json.Cursor, highlighter: bool) -> whiteboard.canvas.Drawing fails { std.json.Bad } {
+    let strokes: Vec<whiteboard.canvas.Stroke> = []
+    for s in all_in(data, "segments")? {
+        let points: Vec<f64> = []
+        let at = std.json.Cursor.new(s)
+        while at.next_elem()? is .Some(p) { points.push(p.as_f64()?) }
+        if points.len() % 2 == 1 { points.truncate(points.len() - 1) }
+        strokes.push(whiteboard.canvas.Stroke { points })
+    }
+    whiteboard.canvas.Drawing { strokes, highlighter }
+}
+
+/// `.None`: a kind there is no item for, as a group. Its members keep its id as their group.
+priv fn old_item(o: std.json.Cursor) -> Option<whiteboard.canvas.Item> fails { std.json.Bad } {
+    let me: Option<std.json.Cursor> = .Some(o)
+    let .Some(kind) = old_kind(text_in(me, ["type", "obj_type"])) else { return .None }
+    let data = o.opt_field("data")?
+    let style = o.opt_field("style")?
+    let sticky = kind == .Sticky || kind == .Shape || kind == .Emoji
+    let look = whiteboard.canvas.Look {
+        fill: color_in(style, ["color", "fill", "bg_color", "bgColor"]), stroke: color_in(style, ["stroke", "border_color", "borderColor"]),
+        stroke_width: std.f64.clamp(number_in(style, ["stroke_width", "strokeWidth"], 2.0), 0.0, 200.0),
+        text_color: color_in(data, ["text_color", "textColor", "fill"]), font_size: std.f64.clamp(number_in(data, ["font_size", "fontSize"], 16.0), 1.0, 1000.0),
+        align: match text_in(data, ["align"]) { "left" => .Left, "right" => .Right, "center" => .Center, _ => if sticky { .Center } else { .Left } },
+        valign: if sticky { .Middle } else { .Top },
+    }
+    let title = text_in(data, ["title"])
+    let i = whiteboard.canvas.Item {
+        board_sid: "", kind, look, sid: .Some(old_id(o, "id")?), z: number_in(me, ["z_index"], 0.0),
+        place: whiteboard.canvas.Place { x: number_in(me, ["x"], 0.0), y: number_in(me, ["y"], 0.0), width: std.f64.max(0.0, number_in(me, ["width"], 100.0)), height: std.f64.max(0.0, number_in(me, ["height"], 100.0)), rotation: number_in(me, ["rotation"], 0.0) },
+        text: if title != "" { title } else { text_in(me, ["text"]) }, link: text_in(data, ["link"]), frame_sid: if kind == .Frame { "" } else { old_id(o, "parent_frame_id")? }, group: old_id(o, "parent_id")?,
+        locked: o.bool_or("locked", false)?, hidden: !o.bool_or("visible", true)?, shape: old_shape(text_in(data, ["shape_type", "shapeType"])),
+    }
+    match kind {
+        .Emoji => { i.text = text_in(data, ["char"]) },
+        .Image => { i.image = text_in(data, ["src"]) },
+        .Webpage => { i.link = text_in(data, ["url"]) },
+        .Frame => { i.frame = .Some(whiteboard.canvas.Frame { slide: std.f64.clamp(number_in(data, ["order"], -1.0) + 1.0, 0.0, 100000.0).to_u32() }) },
+        .Calendar => {
+            i.calendar = .Some(whiteboard.canvas.Calendar { date: day_in(data, "date"), view: match text_in(data, ["view_mode", "viewMode"]) { "week" => .Week, "day" => .Day, _ => .Month } })
+        },
+        .Kanban => if data is .Some(d) { i.kanban = .Some(old_kanban(d)?) },
+        .Drawing => if data is .Some(d) { i.drawing = .Some(old_drawing(d, if style is .Some(s) { s.bool_or("highlighter", false)? } else { false })?) },
+        .Mindmap => if data is .Some(d) && d.opt_field("tree")? is .Some(t) {
+            let nodes: Vec<whiteboard.canvas.MindmapNode> = []
+            old_nodes(t, "", mut nodes)?
+            i.mindmap = .Some(whiteboard.canvas.Mindmap { direction: if text_in(data, ["direction"]) == "horizontal" { .Right } else { .Down }, nodes })
+        },
+        _ => (),
+    }
+    .Some(i)
+}
+
+priv fn old_document(c: std.json.Cursor) -> Document fails { std.json.Bad, rpcbin.Fault } {
+    if c.opt_field("objects")? is .None { fail store.refused("document: it has no list of objects") }
+    let d = Document { version: 2, name: text_in(c.opt_field("board")?, ["name"]), background: whiteboard.board.Background {} }
+    for o in all_in(c, "objects")? { if old_item(std.json.Cursor.new(o))? is .Some(i) { d.items.push(i.clone()) } }
+    for one in all_in(c, "connectors")? {
+        let o = std.json.Cursor.new(one)
+        let me: Option<std.json.Cursor> = .Some(o)
+        let (a, b) = (old_id(o, "from_id")?, old_id(o, "to_id")?)
+        // There a connector was always between two objects.
+        if a == "" || b == "" || a == b { continue }
+        d.connectors.push(whiteboard.canvas.Connector {
+            board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { item_sid: a }, to: whiteboard.canvas.ConnectorEnd { item_sid: b, cap: .Arrow },
+            route: match text_in(me, ["line_style"]) { "curved" => .Curved, "elbow" => .Elbow, _ => .Straight },
+            stroke: color_in(me, ["stroke"]), stroke_width: std.f64.clamp(number_in(me, ["stroke_width"], 2.0), 0.0, 200.0),
+        })
+    }
+    d
+}

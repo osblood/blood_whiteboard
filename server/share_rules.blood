@@ -1,0 +1,5 @@
+/// The rules of `share` that its schema cannot say: none.
+namespace whiteboard.share
+
+impl store.Rules for Link {}
+impl store.Rules for Member {}

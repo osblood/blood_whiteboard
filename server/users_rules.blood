@@ -1,0 +1,9 @@
+/// The rules of `users` that its schema cannot say.
+namespace whiteboard.users
+
+impl store.Rules for User {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        if x.name.len() > 100 { fail store.refused("name: at most 100 bytes") }
+        if !whiteboard.is_color(x.color) { fail store.refused("color: `${x.color}` is not like #1a2b3c") }
+    }
+}

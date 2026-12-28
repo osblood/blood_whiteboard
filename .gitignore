@@ -1,0 +1,61 @@
+# What Blood builds, and its store when it is kept in the checkout
+target/
+.blood/
+.blood-db/
+*.o
+*.a
+*.so
+*.dylib
+*.dSYM/
+
+# `make gen` writes these from the schemas; the generator is built first, so they always belong to it
+gen/
+
+# What lab writes: build reports and locks, often with paths of another machine
+.hero/
+.lab-build.lock
+
+# Data and logs: a service keeps its data in ~/hero/var, never in the repo
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.log
+*.sock
+
+# Secrets: hero_router keeps them
+.env
+.env.*
+*.pem
+*.key
+
+# Built books go to ~/Downloads; these are for a build with `-o` inside the repo
+/docs/**/*.pdf
+/docs/**/*-ebook.html
+
+# Python, for small scripts
+__pycache__/
+*.pyc
+
+# Editors and systems
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+._*
+Thumbs.db
+
+# Leftovers
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# The libraries: `make libs` brings them from ../blood_lib. lib.rev says which commit.
+/lib/
+
+# `make` writes the commit in it
+/server/stamp.blood

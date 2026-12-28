@@ -1,0 +1,14 @@
+/// The rules of `talk` that its schema cannot say.
+namespace whiteboard.talk
+
+impl store.Rules for Comment {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        whiteboard.check_number("x", x.x)?
+        whiteboard.check_number("y", x.y)?
+        if x.text.len() > 20000 { fail store.refused("text: at most 20000 bytes") }
+    }
+}
+impl store.Rules for Reaction {
+    fn before(mut x: Self) fails { rpcbin.Fault } { if x.emoji.len() > 32 { fail store.refused("emoji: one emoji") } }
+}
+impl store.Rules for Vote {}

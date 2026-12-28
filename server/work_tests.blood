@@ -1,0 +1,310 @@
+/// The rules of the whiteboard, method by method. All in memory; `integration_test` does it with a real server.
+namespace whiteboard
+
+priv fn person(key: str) -> rpcbin.SessionInfo { rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: [] }, user_key: .Some(key.clone()), ends_at: rpcbin.Time { secs: 0 } } }
+priv fn the_box() -> rpcbin.SessionInfo { rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: [] }, box: true, ends_at: rpcbin.Time { secs: 0 } } }
+
+priv bundle Box = { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, Telling }
+priv fn ready() needs { sql.Db, store.Place, std.sys.Clock, std.sys.Stdio } fails { rpcbin.Fault, sql.Error } { store.make_tables()?; open_all()? }
+
+// Each method as somebody.
+priv fn change(who: rpcbin.SessionInfo, c: whiteboard.canvas.Change) -> whiteboard.canvas.Changed needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(who) } { provide { whiteboard.canvas.CanvasApi.Live } { whiteboard.canvas.CanvasApi.canvas_change(c)? } }
+}
+priv fn since(b: str, revision: u64) -> whiteboard.canvas.Canvas needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(the_box()) } { provide { whiteboard.canvas.CanvasApi.Live } { whiteboard.canvas.CanvasApi.canvas_since(whiteboard.canvas.Since { board_sid: b.clone(), revision })? } }
+}
+priv fn opened(who: rpcbin.SessionInfo, b: str) -> whiteboard.canvas.Canvas needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(who) } { provide { whiteboard.canvas.CanvasApi.Live } { whiteboard.canvas.CanvasApi.canvas_open(b)? } }
+}
+priv fn new_board(name: str, from_sid: str) -> whiteboard.board.Board needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(the_box()) } { provide { whiteboard.board.BoardApi.Live } { whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: name.clone(), from_sid: from_sid.clone() })? } }
+}
+priv fn imported(document: str) -> whiteboard.board.Board needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(the_box()) } { provide { whiteboard.board.BoardApi.Live } { whiteboard.board.BoardApi.board_import(whiteboard.board.BoardImport { document: document.clone() })? } }
+}
+
+priv fn item(kind: whiteboard.canvas.ItemKind, text: str, frame_sid: str) -> whiteboard.canvas.Item {
+    whiteboard.canvas.Item { board_sid: "", kind, text: text.clone(), frame_sid: frame_sid.clone(), place: whiteboard.canvas.Place { x: 0.0, y: 0.0, width: 100.0, height: 100.0, rotation: 0.0 }, look: whiteboard.canvas.Look {} }
+}
+priv fn line(a: str, b: str) -> whiteboard.canvas.Connector {
+    whiteboard.canvas.Connector { board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { item_sid: a.clone() }, to: whiteboard.canvas.ConnectorEnd { item_sid: b.clone() } }
+}
+priv fn step(b: str) -> whiteboard.canvas.Change { whiteboard.canvas.Change { board_sid: b.clone(), client: "test" } }
+priv fn sid_of(i: whiteboard.canvas.Item) -> str { (i.sid ?? "").clone() }
+
+/// Two notes in a frame, with a line between them.
+priv fn drawn(b: str) -> whiteboard.canvas.Changed needs { Box } fails { rpcbin.Fault } {
+    let c = step(b)
+    c.add_items = [item(.Sticky, "one", "new:2"), item(.Sticky, "two", "new:2"), item(.Frame, "frame", "")]
+    c.add_connectors = [line("new:0", "new:1")]
+    change(the_box(), c)?
+}
+
+test "new things name each other, a removed item takes its lines along, and restore brings all back" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = (new_board("test_ a", "")?.sid ?? "").clone()
+        let made = drawn(b)?
+        assert made.revision == 1
+        assert made.items.len() == 3
+        assert made.items[0].text == "one"
+        assert made.items[0].frame_sid == sid_of(made.items[2])
+        assert made.connectors[0].r#from.item_sid == sid_of(made.items[0])
+        let c = step(b)
+        c.remove_items = [sid_of(made.items[0]), sid_of(made.items[2])]
+        let gone = change(the_box(), c)?
+        assert gone.removed_items.len() == 2
+        assert gone.removed_connectors.len() == 1
+        let left = opened(the_box(), b)?
+        assert left.items.len() == 1
+        assert left.connectors.len() == 0
+        assert left.items[0].frame_sid == ""
+        let back = step(b)
+        back.restore_items = gone.removed_items.clone()
+        back.restore_connectors = gone.removed_connectors.clone()
+        let _ = change(the_box(), back)?
+        let all = opened(the_box(), b)?
+        assert all.items.len() == 3
+        assert all.connectors.len() == 1
+        assert all.revision == 3
+    }
+}
+
+test "what changed since a revision, also what went, from memory and from the rows" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = (new_board("test_ a", "")?.sid ?? "").clone()
+        let made = drawn(b)?
+        let c = step(b)
+        c.remove_items = [sid_of(made.items[0])]
+        let _ = change(the_box(), c)?
+        let news = since(b, 1)?
+        assert news.items.len() == 1
+        assert news.items[0].removed_at is .Some(_)
+        assert news.connectors.len() == 1
+        assert since(b, 2)?.items.len() == 0
+        // As after a restart: nothing is known in memory.
+        Desk.forget(b)
+        let again = since(b, 1)?
+        assert again.items.len() == 1
+        assert again.connectors.len() == 1
+        // One step missing in the middle is no answer.
+        Desk.step(b, 5, ["x"], [])
+        assert Desk.since(b, 1, 5) is .None
+        assert Desk.since(b, 4, 5) is .Some(_)
+    }
+}
+
+priv fn refusal(who: rpcbin.SessionInfo, c: whiteboard.canvas.Change) -> str needs { Box } {
+    match try change(who, c) { .Ok(_) => "", .Err(e) => e.text.clone() }
+}
+test "content that does not fit its kind is refused" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = (new_board("test_ a", "")?.sid ?? "").clone()
+        let c = step(b)
+        let i = item(.Sticky, "x", "")
+        i.kanban = .Some(whiteboard.canvas.Kanban { columns: [] })
+        c.add_items = [i]
+        assert refusal(the_box(), c).contains("has none")
+        let j = item(.Sticky, "x", "")
+        j.look.fill = "red"
+        c.add_items = [j]
+        assert refusal(the_box(), c).contains("#1a2b3c")
+        c.add_items = []
+        c.add_connectors = [line("new:0", "")]
+        assert refusal(the_box(), c).contains("new items")
+        let loop_map = item(.Mindmap, "x", "")
+        loop_map.mindmap = .Some(whiteboard.canvas.Mindmap { nodes: [whiteboard.canvas.MindmapNode { id: "a" }, whiteboard.canvas.MindmapNode { id: "b", parent: "c" }, whiteboard.canvas.MindmapNode { id: "c", parent: "b" }] })
+        c.add_connectors = []
+        c.add_items = [loop_map]
+        assert refusal(the_box(), c).contains("before its parent")
+    }
+}
+
+priv fn as_box_canvas(b: str) needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(the_box()) } { provide { whiteboard.canvas.CanvasApi.Live } {
+        let c = step(b)
+        c.add_items = [item(.Kanban, "work", ""), item(.Mindmap, "idea", "")]
+        let made = whiteboard.canvas.CanvasApi.canvas_change(c)?
+        let (k, m) = (sid_of(made.items[0]), sid_of(made.items[1]))
+        let .Some(kanban) = made.items[0].kanban.clone() else { fail store.refused("no kanban") }
+        let (first, second) = (kanban.columns[0].id.clone(), kanban.columns[1].id.clone())
+        let _ = whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: first.clone(), card: whiteboard.canvas.KanbanCard { id: "", title: "a" } })?
+        let two = whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: first.clone(), card: whiteboard.canvas.KanbanCard { id: "", title: "b" }, index: .Some(0) })?
+        let .Some(k2) = two.kanban else { fail store.refused("no kanban") }
+        assert k2.columns[0].cards[0].title == "b"
+        let moved = whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: k.clone(), column_id: second, card: k2.columns[0].cards[0].clone() })?
+        let .Some(k3) = moved.kanban else { fail store.refused("no kanban") }
+        assert k3.columns[0].cards.len() == 1
+        assert k3.columns[1].cards[0].title == "b"
+
+        let .Some(map) = made.items[1].mindmap.clone() else { fail store.refused("no mindmap") }
+        let root = map.nodes[0].id.clone()
+        let x = whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: m.clone(), node: whiteboard.canvas.MindmapNode { id: "", text: "x" } })?
+        let .Some(m1) = x.mindmap else { fail store.refused("no mindmap") }
+        let x_id = m1.nodes[1].id.clone()
+        let _ = whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: m.clone(), node: whiteboard.canvas.MindmapNode { id: "", parent: x_id.clone(), text: "under x" } })?
+        let y = whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: m.clone(), node: whiteboard.canvas.MindmapNode { id: "", text: "y" }, index: .Some(0) })?
+        let .Some(m2) = y.mindmap else { fail store.refused("no mindmap") }
+        assert [n.text.clone() for n in m2.nodes] == ["Central idea", "y", "x", "under x"]
+        // x with what is under it goes under y.
+        let node = m2.nodes[2].clone()
+        node.parent = m2.nodes[1].id.clone()
+        let z = whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: m.clone(), node })?
+        let .Some(m3) = z.mindmap else { fail store.refused("no mindmap") }
+        assert m3.nodes.len() == 4
+        assert m3.nodes[1].parent == root
+        let under_itself = m3.nodes[1].clone()
+        under_itself.parent = x_id.clone()
+        assert (try whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: m.clone(), node: under_itself })) is .Err(_)
+        let cut = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: m.clone(), id: x_id })?
+        let .Some(m4) = cut.mindmap else { fail store.refused("no mindmap") }
+        assert m4.nodes.len() == 2
+        assert (try whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: m, id: root })) is .Err(_)
+    } }
+}
+test "cards, columns and nodes are put, moved and removed one by one" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        as_box_canvas((new_board("test_ a", "")?.sid ?? "").clone())?
+    }
+}
+
+test "a copy and an export have the same things, and a taken name gets a number" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = new_board("test_ a", "")?
+        let sid = (b.sid ?? "").clone()
+        let made = drawn(sid)?
+        assert new_board("test_ a", "")?.name == "test_ a 2"
+        let copy = new_board("", sid)?
+        assert copy.name == "test_ a copy"
+        let there = opened(the_box(), copy.sid ?? "")?
+        assert there.items.len() == 3
+        assert there.connectors.len() == 1
+        assert !made.items.any { i => sid_of(i) == there.connectors[0].r#from.item_sid }
+        let again = imported(std.json.encode(document_of(b)?))?
+        let c = opened(the_box(), again.sid ?? "")?
+        assert c.items.len() == 3
+        assert c.items.any { i => i.frame_sid != "" }
+    }
+}
+
+test "a file of hero_whiteboard is read" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = imported("""
+            {"version":1,"board":{"id":1,"name":"test_ old"},"objects":[
+            {"id":1,"type":"sticky","x":10,"y":20,"width":200,"height":150,"rotation":0,"z_index":1,"style":{"color":"#ffcc00"},"text":"hello","data":{"fontSize":20},"visible":true},
+            {"id":"2","obj_type":"mindmap","x":0,"y":0,"width":400,"height":300,"z_index":2,"data":{"tree":{"text":"root","color":"#007AFF","children":[{"text":"leaf","note":"n","children":[]}]}}},
+            {"id":3,"type":"kanban","x":0,"y":0,"width":400,"height":300,"z_index":3,"data":{"title":"plan","columns":[{"title":"To Do","color":"#007AFF","cards":[{"text":"Task 1"}]}]}},
+            {"id":4,"type":"drawing","x":0,"y":0,"width":9,"height":9,"z_index":4,"data":{"segments":[[0,0,5,5]]}},
+            {"id":5,"type":"something","x":0,"y":0}],
+            "connectors":[{"id":1,"from_id":1,"to_id":2,"line_style":"elbow","stroke":"#111111","stroke_width":3},{"id":2,"from_id":1,"to_id":99}]}
+            """)?
+        assert b.name == "test_ old"
+        let c = opened(the_box(), b.sid ?? "")?
+        assert c.items.len() == 4
+        assert c.items[0].look.fill == "#ffcc00"
+        assert c.items[0].look.font_size == 20.0
+        let .Some(m) = c.items[1].mindmap.clone() else { fail store.refused("no mindmap") }
+        assert m.nodes[1].text == "leaf"
+        assert m.nodes[1].notes == "n"
+        let .Some(k) = c.items[2].kanban.clone() else { fail store.refused("no kanban") }
+        assert k.columns[0].cards[0].title == "Task 1"
+        assert c.connectors.len() == 1
+        assert c.connectors[0].route == .Elbow
+        assert (try imported("{\"version\":1}")) is .Err(_)
+        assert (try imported("no json")) is .Err(_)
+        assert (try imported("{\"version\":7}")) is .Err(_)
+    }
+}
+
+priv fn link(b: str, role: whiteboard.share.Role, password: str) -> str needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(the_box()) } { provide { whiteboard.share.ShareApi.Live } { whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: b.clone(), role, password: password.clone() })?.token.clone() } }
+}
+priv fn follow_link(who: rpcbin.SessionInfo, token: str, password: str) -> str needs { Box } {
+    provide { rpcbin.Caller.Is(who) } { provide { whiteboard.share.ShareApi.Live } {
+        match try whiteboard.share.ShareApi.link_open(whiteboard.share.LinkOpen { token: token.clone(), password: password.clone() }) { .Ok(sid) => sid.clone(), .Err(e) => e.text.clone() }
+    } }
+}
+test "a link lets somebody in with its role, and never takes a role away" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = (new_board("test_ a", "")?.sid ?? "").clone()
+        let _ = drawn(b)?
+        let ann = person("aa11")
+        assert (try opened(ann, b)) is .Err(_)
+        let view_only = link(b, .Viewer, "")?
+        let secret = link(b, .Editor, " s3cret ")?
+        assert follow_link(ann, view_only, "") == b
+        assert opened(ann, b)?.items.len() == 3
+        let c = step(b)
+        c.add_items = [item(.Text, "by ann", "")]
+        assert refusal(ann, c).contains("role")
+        assert follow_link(ann, secret, "").contains("needs a password")
+        assert follow_link(ann, secret, "wrong").contains("not right")
+        assert follow_link(ann, secret, "s3cret") == b
+        assert refusal(ann, c) == ""
+        assert follow_link(ann, view_only, "") == b
+        assert refusal(ann, c) == ""
+        let nobody = rpcbin.SessionInfo { rpc_session: rpcbin.Bin { bytes: [] }, anonymous: true, ends_at: rpcbin.Time { secs: 0 } }
+        assert follow_link(nobody, view_only, "").contains("sign in")
+        // Whom the board is not for does not even hear that it is there.
+        assert refusal(person("bb22"), c).contains("not found")
+    }
+}
+
+priv fn versions_work(b: str) needs { Box } fails { rpcbin.Fault } {
+    let made = drawn(b)?
+    provide { rpcbin.Caller.Is(the_box()) } { provide { whiteboard.session.SessionApi.Live, whiteboard.board.BoardApi.Live } {
+        let v = whiteboard.session.SessionApi.version_save(whiteboard.session.VersionSave { board_sid: b.clone(), name: "good" })?
+        let c = step(b)
+        c.remove_items = [sid_of(made.items[0]), sid_of(made.items[2])]
+        c.add_items = [item(.Text, "later", "")]
+        let _ = change(the_box(), c)?
+        let _ = whiteboard.session.SessionApi.version_restore(v.sid)?
+        let now = opened(the_box(), b)?
+        assert now.items.len() == 3
+        assert now.connectors.len() == 1
+        assert now.items.any { i => sid_of(i) == sid_of(made.items[0]) && i.frame_sid == sid_of(made.items[2]) }
+        assert !now.items.any { i => i.text == "later" }
+        assert whiteboard.session.SessionApi.versions(b)?.len() == 2
+        // For good only from the trash, and then nothing of it stays.
+        assert (try whiteboard.board.BoardApi.board_purge(b)) is .Err(_)
+        let _ = whiteboard.board.BoardApi.board_trash(b)?
+        assert (try opened(the_box(), b)) is .Err(_)
+        assert whiteboard.board.BoardApi.board_purge(b)?
+        assert store.sids<whiteboard.canvas.Item>()?.len() == 0
+        assert store.sids<whiteboard.session.Version>()?.len() == 0
+    } }
+}
+test "a version brings the same things back, and a purge leaves nothing" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        versions_work((new_board("test_ a", "")?.sid ?? "").clone())?
+    }
+}
+
+priv fn cast(who: rpcbin.SessionInfo, vote: str, item_sid: str, count: u32) -> u64 needs { Box } fails { rpcbin.Fault } {
+    provide { rpcbin.Caller.Is(who) } { provide { whiteboard.talk.TalkApi.Live } { whiteboard.talk.TalkApi.vote_cast(whiteboard.talk.VoteCast { vote_sid: vote.clone(), item_sid: item_sid.clone(), count })?.ballots.len() } }
+}
+test "an open vote shows only one's own votes, a closed one all" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = (new_board("test_ a", "")?.sid ?? "").clone()
+        let one = sid_of(drawn(b)?.items[0])
+        let ann = person("aa11")
+        let _ = follow_link(ann, link(b, .Commenter, "")?, "")
+        provide { rpcbin.Caller.Is(the_box()) } { provide { whiteboard.talk.TalkApi.Live } {
+            let v = (whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: b.clone(), votes_each: 3 })?.sid ?? "").clone()
+            assert cast(the_box(), v, one, 2)? == 1
+            assert cast(ann, v, one, 3)? == 1
+            assert (try cast(ann, v, one, 4)) is .Err(_)
+            assert whiteboard.talk.TalkApi.vote_close(v)?.ballots.len() == 2
+            assert (try cast(ann, v, one, 1)) is .Err(_)
+        } }
+    }
+}

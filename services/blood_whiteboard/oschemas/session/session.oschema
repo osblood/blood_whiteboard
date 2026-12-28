@@ -1,0 +1,85 @@
+# blood_whiteboard.session — working on a board at the same time, and going back in time
+# Presence and the timer are only in memory: a restart forgets them.
+
+# One open window. It is forgotten 15 s after its last word.
+Presence = {
+  client:     str   # made by the window
+  user_sid:   str
+  name:       str
+  color:      str   # hex, of the cursor
+  x:          f64   # pointer, board px
+  y:          f64
+  view_x:     f64   # middle of what it shows, board px
+  view_y:     f64
+  zoom:       f64   # 1.0=100%
+  selected:   [str] # item sids
+  presenting: bool  # others may follow its view
+}
+
+PresenceSay = {
+  board_sid:  str
+  client:     str @nonblank
+  x:          f64
+  y:          f64
+  view_x:     f64
+  view_y:     f64
+  zoom:       f64 = 1.0
+  selected:   [str]
+  presenting: bool
+}
+PresenceLeave = {
+  board_sid: str
+  client:    str @nonblank
+}
+
+Timer = {
+  running: bool
+  length:  u32 # s, what it was set to
+  ends_at: u64 # ms since 1970; 0=not running
+  now:     u64 # ms since 1970 at the server: for a window whose clock differs
+}
+TimerStart = {
+  board_sid: str
+  seconds:   u32 # 1..86400
+}
+
+# Version [rootobject]
+# A board as it was.
+Version = {
+  board_sid: str @ref(board:Board) @index
+  name:      str @nonblank
+  author:    str # user sid
+  items:     u32 # how many
+  document:  str # as board_export gives it
+}
+VersionInfo = {
+  sid:       str
+  board_sid: str
+  name:      str
+  author:    str
+  items:     u32
+  made_at:   u64 # s since 1970
+}
+VersionSave = {
+  board_sid: str
+  name:      str # ""="Version <n>"
+}
+
+service SessionService {
+  version:     "0.1.0"
+  description: "Working together: live events, cursors, a timer, and versions of a board."
+
+  # canvas {revision, client}; talk {}; board {}; presence [Presence]; timer Timer
+  board_watch(board_sid: str) @sse(emits = ["canvas", "talk", "board", "presence", "timer"])
+
+  presence_say(req: PresenceSay) -> [Presence]     # all who are there
+  presence_leave(req: PresenceLeave) -> bool
+
+  timer_get(board_sid: str) -> Timer @readonly
+  timer_start(req: TimerStart) -> Timer
+  timer_stop(board_sid: str) -> Timer
+
+  versions(board_sid: str) -> [VersionInfo] @readonly  # newest first
+  version_save(req: VersionSave) -> VersionInfo
+  version_restore(version_sid: str) -> u64             # new revision; what was there is saved as a version first
+}

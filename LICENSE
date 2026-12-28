@@ -1,0 +1,145 @@
+# OurWorld Open Source License, Version 2.0
+
+## Abbreviation
+
+OWOSL-2.0
+
+## Notice
+
+Copyright 2026 Incubaid NV, Belgium
+
+## In Short
+
+This summary is for convenience only; the Terms and Conditions below govern.
+
+This license is based on the Apache License, Version 2.0, with the following
+exceptions during the first year after each version is published:
+
+- You may not sell the Software as such, as a standalone software product.
+- You may not offer it as, or in, a competing software product.
+- You may not make it public.
+
+In practice:
+
+- You may use, copy, modify and run the Software, and embed it in any solution
+  you offer, for example installed on hardware you sell or as part of a
+  service you provide.
+- One year after each version is published, measured from its commit date,
+  that version becomes available under the Apache License, Version 2.0.
+
+## Terms and Conditions
+
+### Licensor ("We")
+
+The party offering the Software under these Terms and Conditions.
+
+### The Software
+
+The "Software" is each version of the software that we make available under
+these Terms and Conditions, as indicated by our inclusion of these Terms and
+Conditions with the Software.
+
+A "version" is the state of the Software at a commit in our repositories. Its
+"Publication Date" is the date of that commit, as recorded in the history of
+our repositories. Each part of the Software therefore has its own Publication
+Date: the date of the commit that last changed it.
+
+### License Grant
+
+Subject to your compliance with this License Grant and the Patents,
+Redistribution and Trademarks clauses below, we hereby grant you a worldwide,
+royalty-free right to use, copy, modify, create derivative works of, and run
+the Software, and to pass it on as set out under Redistribution, for any
+Permitted Purpose identified below.
+
+### Permitted Purpose
+
+A Permitted Purpose is any purpose other than a Restricted Use. Permitted
+Purposes specifically include using the Software:
+
+1. for your internal use and access;
+
+2. for non-commercial education and research; and
+
+3. embedded in any other solution you offer to others, for example installed
+   on hardware you sell, such as appliances, devices, servers or modular data
+   centers, or as part of a service you provide, such as a hosted, cloud,
+   managed or online service, where the Software is not sold or licensed as
+   such.
+
+### Restricted Use
+
+A Restricted Use means:
+
+1. selling, licensing or distributing the Software, or any modification or
+   derivative of it, as such, as a standalone software product;
+
+2. making the Software available to others in a commercial software product
+   that substitutes for the Software or for any other software product we
+   offer using the Software; or
+
+3. making the Software, or any modification or derivative of it, public, for
+   example by publishing its source code in a public repository or on a public
+   website.
+
+Embedding the Software in a solution as described under Permitted Purpose is
+not a Restricted Use.
+
+### Patents
+
+To the extent your use for a Permitted Purpose would necessarily infringe our
+patents, the license grant above includes a license under our patents. If you
+make a claim against any party that the Software infringes or contributes to
+the infringement of any patent, then your patent license to the Software ends
+immediately.
+
+### Redistribution
+
+These Terms and Conditions apply to all copies, modifications and derivatives
+of the Software.
+
+You may pass on copies, modifications or derivatives of the Software only for
+a Permitted Purpose, for example to a customer as part of a solution you
+supply, and never in a way that makes the Software public. When you do, you
+must include a copy of or a link to these Terms and Conditions and not remove
+any copyright notices provided in or with the Software.
+
+### Disclaimer
+
+THE SOFTWARE IS PROVIDED "AS IS" AND WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING WITHOUT LIMITATION WARRANTIES OF FITNESS FOR A PARTICULAR
+PURPOSE, MERCHANTABILITY, TITLE OR NON-INFRINGEMENT.
+
+IN NO EVENT WILL WE HAVE ANY LIABILITY TO YOU ARISING OUT OF OR RELATED TO THE
+SOFTWARE, INCLUDING INDIRECT, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES,
+EVEN IF WE HAVE BEEN INFORMED OF THEIR POSSIBILITY IN ADVANCE.
+
+### Trademarks
+
+Except for displaying these Terms and Conditions and identifying us as the
+origin of the Software, you have no right under these Terms and Conditions to
+use our trademarks, trade names, service marks or product names.
+
+## Grant of Future License: Apache 2.0 After One Year
+
+We hereby irrevocably grant you an additional license to use each version of
+the Software under the Apache License, Version 2.0, effective on the first
+anniversary of its Publication Date. Later versions each have their own date.
+For example, code committed on 1 March 2027 is available under the Apache
+License, Version 2.0 from 1 March 2028.
+
+On or after that date, you may use that version under the Apache License,
+Version 2.0, with none of the restrictions above, in which case the following
+will apply:
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License.
+
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.

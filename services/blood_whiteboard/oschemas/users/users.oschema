@@ -1,0 +1,25 @@
+# blood_whiteboard.users — the people on boards. Each caller is one user, made at the first call.
+
+# User [rootobject]
+User = {
+  name:     str @nonblank
+  color:    str           # hex, of the cursor
+  avatar:   str           # URL; ""=none
+  identity: str @index    # "user:<key>" | "peer:<key>" | "box" | "anonymous"; set by the server
+}
+
+# ?=keep
+MeEdit = {
+  name?:   str
+  color?:  str
+  avatar?: str
+}
+
+service UsersService {
+  version:     "0.1.0"
+  description: "Who is who on the boards."
+
+  me() -> User
+  me_edit(req: MeEdit) -> User
+  people(board_sid: str) -> [User] @readonly # who made something on it, is a member, or is there now
+}

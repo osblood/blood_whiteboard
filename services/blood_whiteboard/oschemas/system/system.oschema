@@ -1,0 +1,26 @@
+# blood_whiteboard.system — is it well?
+
+Health = {
+  version:     str
+  uptime:      u64 # s
+  workspaces:  u64
+  boards:      u64 # not in the trash
+  items:       u64 # not removed
+  users:       u64
+}
+
+MethodCalls = {
+  method: str # domain/method
+  calls:  u64
+  errors: u64
+  avg_ms: f64
+}
+
+service SystemService {
+  version:     "0.1.0"
+  description: "Health of the whiteboard, and how much its methods are used."
+
+  ping() -> bool @auth(public)
+  health() -> Health @readonly
+  metrics() -> [MethodCalls] @readonly # since the start; most called first
+}

@@ -1,0 +1,240 @@
+/// What people do on a board, on a running service:
+///
+///     work wait SERVICE      until it answers
+///     work steps SERVICE     every kind of work once, with its live events
+///     work many SERVICE N    N steps on one board by 16 people at once
+///     work crash SERVICE     steps until the server is killed, and looks what was lost
+///     work purge SERVICE     takes all boards out for good
+namespace work
+
+priv const PEOPLE: u64 = 16
+
+pub bundle All = {
+    whiteboard.board.BoardApi, whiteboard.canvas.CanvasApi, whiteboard.canvas.CanvasRows, whiteboard.session.SessionApi, whiteboard.share.ShareApi, whiteboard.share.ShareRows, whiteboard.system.SystemApi, whiteboard.talk.TalkApi,
+}
+
+priv fn must(good: bool, text: str) fails { rpcbin.Fault } { if !good { fail wrong(text) } }
+priv fn wrong(text: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: 0, text: "WRONG: $text" } }
+
+priv fn peer_of(service: str) -> rpcbin.Peer needs { std.sys.Net, std.sys.Env } fails { rpcbin.Fault } {
+    let session = provide { rpcbin.Sessions.Remote(rpcbin.router()) } { rpcbin.Sessions.session_open_local(rpcbin.LocalSession { service: service.clone() })?.rpc_session.bytes }
+    rpcbin.Peer { service: service.clone(), path: rpcbin.socket_of(service), session }
+}
+
+priv fn item(kind: whiteboard.canvas.ItemKind, text: str) -> whiteboard.canvas.Item {
+    whiteboard.canvas.Item { board_sid: "", kind, text: text.clone(), place: whiteboard.canvas.Place { x: 1.0, y: 2.0, width: 200.0, height: 200.0, rotation: 0.0 }, look: whiteboard.canvas.Look {} }
+}
+priv fn line(a: str, b: str) -> whiteboard.canvas.Connector {
+    whiteboard.canvas.Connector { board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { item_sid: a.clone() }, to: whiteboard.canvas.ConnectorEnd { item_sid: b.clone() } }
+}
+priv fn step(b: str) -> whiteboard.canvas.Change { whiteboard.canvas.Change { board_sid: b.clone(), client: "test" } }
+priv fn sid_of(sid: Option<str>) -> str { (sid ?? "").clone() }
+/// Two notes and the line between them.
+priv fn pair(b: str) -> whiteboard.canvas.Change {
+    let c = step(b)
+    c.add_items = [item(.Sticky, "test_ a"), item(.Sticky, "test_ b")]
+    c.add_connectors = [line("new:0", "new:1")]
+    c
+}
+priv fn board(name: str) -> str needs { whiteboard.board.BoardApi } fails { rpcbin.Fault } { sid_of(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: name.clone() })?.sid) }
+
+/// The live events of a board until each of `names` came.
+priv fn hear(peer: rpcbin.Peer, b: str, names: Vec<str>) -> bool needs { std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let .Some(m) = whiteboard.session.SessionApi.Rpc.methods(peer.service).find { m => m.stream } else { fail wrong("no stream in the schema") }
+    let l = rpcbin.listen(peer, m.id, [("board_sid", b.clone())], "")?
+    defer rpcbin.Listening.close(move l)
+    let left = names.clone()
+    while left.len() > 0 {
+        let .Some(e) = rpcbin.Listening.next(mut l)? else { return false }
+        left = [n.clone() for n in left if n != e.name]
+    }
+    true
+}
+
+priv fn undo(b: str) -> Vec<str> needs { All } fails { rpcbin.Fault } {
+    let c = pair(b)
+    c.add_items.push(item(.Kanban, "work"))
+    c.add_items.push(item(.Mindmap, "idea"))
+    let made = whiteboard.canvas.CanvasApi.canvas_change(c)?
+    let sids = [sid_of(i.sid) for i in made.items]
+    let .Some(k) = made.items[2].kanban.clone() else { fail wrong("a kanban without columns") }
+    let _ = whiteboard.canvas.CanvasApi.card_put(whiteboard.canvas.CardPut { item_sid: sids[2].clone(), column_id: k.columns[0].id.clone(), card: whiteboard.canvas.KanbanCard { id: "", title: "first" } })?
+    let _ = whiteboard.canvas.CanvasApi.node_put(whiteboard.canvas.NodePut { item_sid: sids[3].clone(), node: whiteboard.canvas.MindmapNode { id: "", text: "branch" } })?
+    let away = step(b)
+    away.remove_items = [sids[0].clone()]
+    let gone = whiteboard.canvas.CanvasApi.canvas_change(away)?
+    must(gone.removed_connectors.len() == 1, "the connector stayed without its item")?
+    let back = step(b)
+    back.restore_items = gone.removed_items.clone()
+    back.restore_connectors = gone.removed_connectors.clone()
+    let _ = whiteboard.canvas.CanvasApi.canvas_change(back)?
+    let now = whiteboard.canvas.CanvasApi.canvas_open(b)?
+    must(now.items.len() == 4 && now.connectors.len() == 1, "undo did not bring all back")?
+    sids
+}
+
+priv fn talk(b: str, a: str, other: str) needs { All } fails { rpcbin.Fault } {
+    let _ = whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: a.clone(), parent_sid: "", text: "test_ hello" })?
+    let _ = whiteboard.talk.TalkApi.reaction_toggle(whiteboard.talk.ReactionToggle { item_sid: a.clone(), emoji: "👍" })?
+    let vote = sid_of(whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: b.clone(), title: "best", votes_each: 3 })?.sid)
+    let _ = whiteboard.talk.TalkApi.vote_cast(whiteboard.talk.VoteCast { vote_sid: vote.clone(), item_sid: other.clone(), count: 2 })?
+    let end = whiteboard.talk.TalkApi.vote_close(vote)?
+    must(end.ballots.len() == 1 && end.ballots[0].count == 2, "the votes are not counted")?
+    let all = whiteboard.talk.TalkApi.talk_open(b)?
+    must(all.comments.len() == 1 && all.reactions.len() == 1, "what was said is not there")?
+}
+
+priv fn together(b: str) needs { All } fails { rpcbin.Fault } {
+    let who = whiteboard.session.SessionApi.presence_say(whiteboard.session.PresenceSay { board_sid: b.clone(), client: "test", x: 1.0, y: 1.0, zoom: 1.0 })?
+    must(who.len() == 1, "nobody is there")?
+    must(whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: 60 })?.running, "the timer stands still")?
+}
+
+/// The text of the refusal; "" when it was done.
+priv fn said(r: std.Result<str, rpcbin.Fault>) -> str { match r { .Ok(_) => "", .Err(e) => e.text.clone() } }
+
+priv fn shared(b: str, a: str) needs { All } fails { rpcbin.Fault } {
+    let link = whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: b.clone(), role: .Viewer, password: "test" })?
+    must(said(try whiteboard.share.ShareApi.link_open(whiteboard.share.LinkOpen { token: link.token.clone() })).contains("needs a password"), "a link opened without its password")?
+    must(whiteboard.share.ShareApi.link_open(whiteboard.share.LinkOpen { token: link.token.clone(), password: "test" })? == b, "the link opens another board")?
+    // Not even this Hero goes around the rules, or reads the hash of a password.
+    must((try whiteboard.canvas.CanvasRows.item_delete(a)) is .Err(_), "a row was deleted around the rules")?
+    must((try whiteboard.share.ShareRows.link_get(link.sid)) is .Err(_), "the hash of a password was given")?
+}
+
+priv fn kept(b: str, sids: Vec<str>) needs { All } fails { rpcbin.Fault } {
+    let v = whiteboard.session.SessionApi.version_save(whiteboard.session.VersionSave { board_sid: b.clone(), name: "test_" })?
+    let c = step(b)
+    c.remove_items = [sids[0].clone(), sids[1].clone()]
+    let _ = whiteboard.canvas.CanvasApi.canvas_change(c)?
+    let _ = whiteboard.session.SessionApi.version_restore(v.sid)?
+    must(whiteboard.canvas.CanvasApi.canvas_open(b)?.items.len() == 4, "the version did not come back")?
+    let copy = whiteboard.board.BoardApi.board_import(whiteboard.board.BoardImport { document: whiteboard.board.BoardApi.board_export(b)?, name: "test_ copy" })?
+    let there = whiteboard.canvas.CanvasApi.canvas_open(copy.sid ?? "")?
+    must(there.items.len() == 4 && there.connectors.len() == 1, "the file has not all")?
+}
+
+/// False: not all came in 10 seconds. What else goes wrong is printed.
+priv fn heard_in_time(peer: rpcbin.Peer, b: str) -> bool needs { std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    try { with_timeout(std.time.millis(10000)) { hear(peer, b, ["canvas", "talk", "presence", "timer"])? } } catch {
+        std.tasks.Timeout { .. } => false,
+        rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln("the live events: $text"); false },
+    }
+}
+
+priv fn all_work(b: str) needs { All } fails { rpcbin.Fault } {
+    let sids = undo(b)?
+    talk(b, sids[0], sids[1])?
+    together(b)?
+    shared(b, sids[0])?
+    kept(b, sids)?
+}
+
+priv fn steps(peer: rpcbin.Peer) needs { All, std.sys.Net, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = board("test_ board")?
+    let heard: bool = scope {
+        let ear = fork { heard_in_time(peer, b) }
+        // The ear has to be open before the first event.
+        std.sys.Clock.sleep(std.time.millis(300))
+        let done = try all_work(b)
+        let heard = std.tasks.Task.join(move ear) is .Ok(true)
+        if done is .Err(e) { fail rpcbin.Fault { status: e.status, code: e.code, text: e.text.clone() } }
+        heard
+    }
+    must(heard, "not every live event came")?
+}
+
+/// Steps that one person was told are done: the revision, and the sids of its items.
+priv struct Done { priv revision: u64, priv sids: Vec<str> }
+priv fn person(peer: rpcbin.Peer, b: str, n: u64) -> Vec<Done> needs { std.sys.Net } {
+    let out: Vec<Done> = []
+    provide { whiteboard.canvas.CanvasApi.Remote(peer) } {
+        for _ in 0..n {
+            let r = try whiteboard.canvas.CanvasApi.canvas_change(pair(b))
+            let .Ok(c) = r else { break }
+            out.push(Done { revision: c.revision, sids: [sid_of(i.sid) for i in c.items] })
+        }
+    }
+    out
+}
+priv fn people(peer: rpcbin.Peer, b: str, each: u64) -> Vec<Done> needs { std.sys.Net, std.tasks.Tasks } {
+    let all: Vec<Done> = []
+    scope {
+        let tasks = [fork { person(peer, b, each) } for _ in 0..PEOPLE]
+        for t in move tasks { if std.tasks.Task.join(move t) is .Ok(some) { for d in some { all.push(d.clone()) } } }
+    }
+    all
+}
+
+priv fn many(peer: rpcbin.Peer, n: u64) -> u64 needs { All, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = board("test_ many")?
+    let each = n / PEOPLE
+    let all = people(peer, b, each)
+    let total = each * PEOPLE
+    must(all.len() == total, "${total - all.len()} steps were refused")?
+    let numbers: Set<u64> = Set.new()
+    for d in all { let _ = numbers.insert(d.revision) }
+    let last = whiteboard.canvas.CanvasApi.canvas_open(b)?.revision
+    must(numbers.len() == total && last == total, "a revision is missing, or was given twice")?
+    // From memory, and too long ago for that.
+    for back in [100u64, total] {
+        let new = whiteboard.canvas.CanvasApi.canvas_since(whiteboard.canvas.Since { board_sid: b.clone(), revision: total - back })?
+        must(new.items.len() == 2 * back && new.connectors.len() == back, "${new.items.len()} items since $back steps ago")?
+    }
+    total
+}
+
+priv fn wait(peer: rpcbin.Peer) needs { std.sys.Net, std.sys.Clock } fails { rpcbin.Fault } {
+    for _ in 0..200 {
+        if (try rpcbin.info(peer.path)) is .Ok(_) { return () }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    fail wrong("the server does not answer")
+}
+
+priv fn crash(peer: rpcbin.Peer) -> u64 needs { All, std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = board("test_ crash")?
+    let all = people(peer, b, 100000)
+    wait(peer)?
+    let now = whiteboard.canvas.CanvasApi.canvas_open(b)?
+    let there: Set<str> = Set.new()
+    for i in now.items { let _ = there.insert(sid_of(i.sid)) }
+    for d in all { for s in d.sids { must(there.contains(s), "an answered step is gone")? } }
+    must(all.len() > 0 && now.items.len() == 2 * now.connectors.len(), "a step is there in part")?
+    all.len()
+}
+
+priv fn purge() -> u64 needs { All } fails { rpcbin.Fault } {
+    let all = whiteboard.board.BoardApi.boards("")?
+    for b in all {
+        let _ = whiteboard.board.BoardApi.board_trash(b.sid ?? "")?
+        let _ = whiteboard.board.BoardApi.board_purge(b.sid ?? "")?
+    }
+    must(whiteboard.canvas.CanvasRows.item_list()?.len() == 0 && whiteboard.canvas.CanvasRows.connector_list()?.len() == 0, "a purge left something")?
+    all.len()
+}
+
+priv fn run(what: str, service: str, n: u64) needs { std.sys.Net, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    if what == "wait" { return wait(rpcbin.Peer { service: service.clone(), path: rpcbin.socket_of(service), session: [] })? }
+    let peer = peer_of(service)?
+    provide {
+        whiteboard.board.BoardApi.Remote(peer), whiteboard.canvas.CanvasApi.Remote(peer), whiteboard.canvas.CanvasRows.Remote(peer), whiteboard.session.SessionApi.Remote(peer),
+        whiteboard.share.ShareApi.Remote(peer), whiteboard.share.ShareRows.Remote(peer), whiteboard.system.SystemApi.Remote(peer), whiteboard.talk.TalkApi.Remote(peer),
+    } {
+        match what {
+            "steps" => steps(peer)?,
+            "many" => std.sys.Stdio.eprintln("   ${many(peer, n)?} steps, each its own revision"),
+            "crash" => std.sys.Stdio.eprintln("   ${crash(peer)?} answered steps are there whole"),
+            "purge" => std.sys.Stdio.eprintln("   ${purge()?} boards purged"),
+            _ => fail wrong("no such work: $what"),
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() < 2 { std.sys.Stdio.eprintln("work wait | steps | many | crash | purge SERVICE [N]"); return 2 }
+        try { run(args[0], args[1], if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 1600 })?; 0 } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
+    }
+}

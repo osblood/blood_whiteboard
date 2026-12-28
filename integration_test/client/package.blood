@@ -1,0 +1,12 @@
+/// The integration test's client: it calls a running whiteboard over binary RPC.
+Package {
+    name: "work"
+    entry: "work.main"
+    deps: [
+        Dep { name: "rpcbin" },
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] },
+        Dep { name: "whiteboard", caps: [.Clock, .Fs, .Stdio] },
+        Dep { name: "sql", source: .Blood, caps: [.Clock] },
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
+    ]
+}

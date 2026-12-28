@@ -1,0 +1,21 @@
+/// How much memory the server keeps.
+namespace whiteboard
+
+extern service Allocator {
+    @target(os: "linux") priv fn mallopt(what: i32, value: i32) -> i32 = "mallopt";
+}
+
+/// glibc's `M_ARENA_MAX`, `M_MMAP_THRESHOLD` and `M_TRIM_THRESHOLD`.
+priv const POOLS: i32 = -8
+priv const LARGE: i32 = -3
+priv const SPARE: i32 = -1
+
+/// By default glibc gives each thread its own pool, and what is free in a pool stays there: after eight
+/// calls of 4 MB the server kept 467 MB. With two pools for all, and large blocks given back at once, it
+/// keeps 71 MB, and is not slower. To call before the first task starts.
+priv fn keep_little() needs { Allocator } {
+    if !std.os.linux() { return () }
+    let _ = Allocator.mallopt(POOLS, 2)
+    let _ = Allocator.mallopt(LARGE, 262144)
+    let _ = Allocator.mallopt(SPARE, 1048576)
+}

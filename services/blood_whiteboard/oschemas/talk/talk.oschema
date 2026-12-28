@@ -1,0 +1,94 @@
+# blood_whiteboard.talk — what people say on a board: comments, reactions and votes
+
+# Comment [rootobject]
+Comment = {
+  board_sid:  str @ref(board:Board) @index
+  item_sid:   str           # ""=not on an item
+  parent_sid: str           # first comment of its thread; ""=it is the first
+  x:          f64           # place of the pin, board px; from the item when it is on one
+  y:          f64
+  text:       str @nonblank # md
+  resolved:   bool          # of the thread
+  author:     str           # user sid; set by the server
+}
+
+CommentAdd = {
+  board_sid:  str
+  item_sid:   str
+  parent_sid: str
+  x:          f64
+  y:          f64
+  text:       str @nonblank
+}
+
+# ?=keep
+CommentEdit = {
+  sid:       str
+  text?:     str
+  x?:        f64
+  y?:        f64
+  resolved?: bool
+}
+
+# Reaction [rootobject]
+# One emoji of one person on one item.
+Reaction = {
+  board_sid: str @ref(board:Board) @index
+  item_sid:  str @index
+  emoji:     str @nonblank
+  author:    str           # user sid
+}
+
+ReactionToggle = {
+  item_sid: str
+  emoji:    str @nonblank
+}
+
+VoteState = "open" | "closed"
+
+# Vote [rootobject]
+# A round of voting on items. While it is open, each sees only their own ballots.
+Vote = {
+  board_sid:  str @ref(board:Board) @index
+  title:      str @nonblank
+  votes_each: u32          # for each person
+  state:      VoteState = "open"
+  ballots:    [Ballot]
+}
+Ballot = {
+  user_sid: str
+  item_sid: str
+  count:    u32
+}
+
+VoteStart = {
+  board_sid:  str
+  title:      str      # ""="Vote"
+  votes_each: u32 = 5  # 1..99
+}
+VoteCast = {
+  vote_sid: str
+  item_sid: str
+  count:    u32        # votes of the caller on this item; 0=none
+}
+
+# All that is said on a board.
+Talk = {
+  comments:  [Comment]  # oldest first
+  reactions: [Reaction]
+  votes:     [Vote]     # newest first
+}
+
+service TalkService {
+  version:     "0.1.0"
+  description: "Comments, reactions and votes on a board."
+
+  talk_open(board_sid: str) -> Talk @readonly
+  comment_add(req: CommentAdd) -> Comment
+  comment_edit(req: CommentEdit) -> Comment         # text: only its author
+  comment_remove(comment_sid: str) -> u32           # with its replies; how many
+  reaction_toggle(req: ReactionToggle) -> bool      # true=it is there now
+  vote_start(req: VoteStart) -> Vote                # closes the one that was open
+  vote_cast(req: VoteCast) -> Vote                  # refused above votes_each
+  vote_close(vote_sid: str) -> Vote
+}

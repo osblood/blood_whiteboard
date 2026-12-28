@@ -1,0 +1,126 @@
+/// What the server keeps in memory: who is on a board, timers, the last steps, and counts.
+/// A restart forgets it, and nothing of it is needed to read what is stored.
+namespace whiteboard
+
+/// A window that said nothing for this long is gone.
+priv const GONE_MS: u64 = 15000
+/// How many steps of a board are remembered, for `canvas_since`.
+priv const STEPS: u64 = 256
+
+/// Something to tell who watches a board, when the call is written.
+pub struct News { pub board: str, pub name: str, pub json: str }
+
+priv struct Here { priv who: whiteboard.session.Presence, priv at: u64 }
+/// The sids of a step: an item and a connector may have the same one.
+priv struct Step { priv revision: u64, priv items: Vec<str>, priv connectors: Vec<str> }
+@derive(Copy)
+priv struct Count { priv calls: u64, priv errors: u64, priv ns: u64 }
+
+priv struct Memory {
+    priv here: Map<str, Vec<Here>>,
+    /// Length in seconds, and the end in ms.
+    priv timers: Map<str, (u32, u64)>,
+    priv steps: Map<str, Vec<Step>>,
+    priv counts: Map<str, Count>,
+}
+
+/// Where a call puts its news. Each call has its own, so that of one that fails is never told.
+pub shareable service Telling {
+    fn tell(board: str, name: str, json: str)
+    fn told() -> Vec<News>
+}
+pub layer Telling.New: Telling {
+    let list: std.sync.Mutex<Vec<News>> = std.sync.Mutex.new([])
+    fn tell(board: str, name: str, json: str) { list.with { mut all => all.push(News { board: board.clone(), name: name.clone(), json: json.clone() }) } }
+    fn told() -> Vec<News> { list.with { mut all => all.clone() } }
+}
+
+pub shareable service Desk {
+    fn arrive(board: str, who: whiteboard.session.Presence, now: u64)
+    fn leave(board: str, client: str) -> bool
+    fn who_is_on(board: str, now: u64) -> Vec<whiteboard.session.Presence>
+    fn timer(board: str) -> (u32, u64)
+    fn set_timer(board: str, length: u32, ends_at: u64)
+    /// Remembers which rows a revision changed.
+    fn step(board: str, revision: u64, items: Vec<str>, connectors: Vec<str>)
+    /// The items and the connectors changed after a revision; `.None` when that is too long ago to know.
+    fn since(board: str, revision: u64, last: u64) -> Option<(Vec<str>, Vec<str>)>
+    fn forget(board: str)
+    fn count(method: str, ns: u64, failed: bool)
+    fn counts() -> Vec<whiteboard.system.MethodCalls>
+    fn started() -> u64
+}
+
+pub layer Desk.New(start: u64): Desk {
+    let state: std.sync.Mutex<Memory> = std.sync.Mutex.new(Memory { here: Map.new(), timers: Map.new(), steps: Map.new(), counts: Map.new() })
+    fn arrive(board: str, who: whiteboard.session.Presence, now: u64) {
+        state.with { mut m =>
+            let all = [h.clone() for h in m.here.lookup(board) ?? [] if h.who.client != who.client && h.at + GONE_MS > now]
+            all.push(Here { who: who.clone(), at: now })
+            let _ = m.here.insert(board.clone(), all)
+        }
+    }
+    fn leave(board: str, client: str) -> bool {
+        state.with { mut m =>
+            let all = m.here.lookup(board) ?? []
+            let left = [h.clone() for h in all if h.who.client != client]
+            let was = left.len() < all.len()
+            if left.len() == 0 { let _ = m.here.remove(board) } else { let _ = m.here.insert(board.clone(), left) }
+            was
+        }
+    }
+    fn who_is_on(board: str, now: u64) -> Vec<whiteboard.session.Presence> {
+        state.with { mut m => [h.who.clone() for h in m.here.lookup(board) ?? [] if h.at + GONE_MS > now] }
+    }
+    fn timer(board: str) -> (u32, u64) { state.with { mut m => m.timers.lookup(board) ?? (0, 0) } }
+    fn set_timer(board: str, length: u32, ends_at: u64) { state.with { mut m => let _ = m.timers.insert(board.clone(), (length, ends_at)) } }
+    fn step(board: str, revision: u64, items: Vec<str>, connectors: Vec<str>) {
+        state.with { mut m =>
+            // A step that was not written in the end left its number to this one.
+            let all = [s.clone() for s in m.steps.lookup(board) ?? [] if s.revision < revision]
+            all.push(Step { revision, items: items.clone(), connectors: connectors.clone() })
+            if all.len() > STEPS { all = all.slice(all.len() - STEPS, all.len()) }
+            let _ = m.steps.insert(board.clone(), all)
+        }
+    }
+    fn since(board: str, revision: u64, last: u64) -> Option<(Vec<str>, Vec<str>)> {
+        state.with { mut m =>
+            let (items, connectors): (Vec<str>, Vec<str>) = ([], [])
+            if revision >= last { return .Some((items, connectors)) }
+            // Every step from the one after `revision` to the last has to be known.
+            let next = revision + 1
+            for s in m.steps.lookup(board) ?? [] {
+                if s.revision < next { continue }
+                if s.revision > next { return .None }
+                for sid in s.items { if !items.contains(sid) { items.push(sid.clone()) } }
+                for sid in s.connectors { if !connectors.contains(sid) { connectors.push(sid.clone()) } }
+                next += 1
+            }
+            if next == last + 1 { .Some((items, connectors)) } else { .None }
+        }
+    }
+    fn forget(board: str) {
+        state.with { mut m =>
+            let _ = m.here.remove(board)
+            let _ = m.timers.remove(board)
+            let _ = m.steps.remove(board)
+        }
+    }
+    fn count(method: str, ns: u64, failed: bool) {
+        state.with { mut m =>
+            let c = m.counts.lookup(method) ?? Count { calls: 0, errors: 0, ns: 0 }
+            c.calls += 1
+            if failed { c.errors += 1 }
+            c.ns += ns
+            let _ = m.counts.insert(method.clone(), c)
+        }
+    }
+    fn counts() -> Vec<whiteboard.system.MethodCalls> {
+        state.with { mut m =>
+            let out = [whiteboard.system.MethodCalls { method: k.clone(), calls: c.calls, errors: c.errors, avg_ms: std.f64.round(c.ns.to_f64() / c.calls.to_f64() / 10000.0) / 100.0 } for (k, c) in m.counts.entries()]
+            out.sort_by { a, b => b.calls.cmp(a.calls) }
+            out
+        }
+    }
+    fn started() -> u64 { start }
+}

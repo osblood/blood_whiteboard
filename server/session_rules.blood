@@ -1,0 +1,4 @@
+/// The rules of `session` that its schema cannot say: none.
+namespace whiteboard.session
+
+impl store.Rules for Version {}

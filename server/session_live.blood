@@ -1,0 +1,82 @@
+/// What the domain `session` does: live events, who is there, the timer, and versions.
+namespace whiteboard.session
+
+pub fn versions_of(board_sid: str) -> std.Vec<Version> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Version>([store.word_cell("board_sid", board_sid)])? }
+priv fn shown(v: Version) -> VersionInfo {
+    VersionInfo { sid: (v.sid ?? "").clone(), board_sid: v.board_sid.clone(), name: v.name.clone(), author: v.author.clone(), items: v.items, made_at: std.num.parse_u64(v.created_at ?? "0") ?? 0 }
+}
+priv fn save(b: whiteboard.board.Board, name: str) -> VersionInfo needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let d = whiteboard.document_of(b)?
+    let sid = b.sid ?? ""
+    let title = std.text.trim(name).clone()
+    shown(store.put(Version {
+        board_sid: sid.clone(), name: if title == "" { "Version ${versions_of(sid)?.len() + 1}" } else { title },
+        author: whiteboard.users.my_sid()?, items: d.items.len().to_u32(), document: std.json.encode(d),
+    })?)
+}
+priv fn timer_of(board_sid: str) -> Timer needs { std.sys.Clock, whiteboard.Desk } {
+    let (length, ends_at) = whiteboard.Desk.timer(board_sid)
+    let now = whiteboard.now_ms()
+    Timer { running: ends_at > now, length, ends_at: if ends_at > now { ends_at } else { 0 }, now }
+}
+priv fn tell_who(board_sid: str) -> std.Vec<Presence> needs { std.sys.Clock, whiteboard.Desk, whiteboard.Telling } {
+    let all = whiteboard.Desk.who_is_on(board_sid, whiteboard.now_ms())
+    whiteboard.Telling.tell(board_sid, "presence", std.json.encode(all))
+    all
+}
+
+pub layer SessionApi.Live: SessionApi needs { whiteboard.Work } {
+    fn board_watch(board_sid: str) -> rpcbin.Follow fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(board_sid, .Viewer)?
+        rpcbin.Follow { topic: board_sid.clone() }
+    }
+    fn presence_say(req: PresenceSay) -> std.Vec<Presence> fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(req.board_sid, .Viewer)?
+        let me = whiteboard.users.mine()?
+        whiteboard.Desk.arrive(req.board_sid, Presence {
+            client: req.client.clone(), user_sid: (me.sid ?? "").clone(), name: me.name.clone(), color: me.color.clone(), x: req.x, y: req.y,
+            view_x: req.view_x, view_y: req.view_y, zoom: req.zoom, selected: req.selected.clone(), presenting: req.presenting,
+        }, whiteboard.now_ms())
+        tell_who(req.board_sid)
+    }
+    fn presence_leave(req: PresenceLeave) -> bool fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(req.board_sid, .Viewer)?
+        let was = whiteboard.Desk.leave(req.board_sid, req.client)
+        if was { let _ = tell_who(req.board_sid) }
+        was
+    }
+    fn timer_get(board_sid: str) -> Timer fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(board_sid, .Viewer)?
+        timer_of(board_sid)
+    }
+    fn timer_start(req: TimerStart) -> Timer fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(req.board_sid, .Editor)?
+        if req.seconds < 1 || req.seconds > 86400 { fail store.refused("seconds: from 1 to 86400") }
+        whiteboard.Desk.set_timer(req.board_sid, req.seconds, whiteboard.now_ms() + req.seconds.to_u64() * 1000)
+        let t = timer_of(req.board_sid)
+        whiteboard.Telling.tell(req.board_sid, "timer", std.json.encode(t))
+        t
+    }
+    fn timer_stop(board_sid: str) -> Timer fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(board_sid, .Editor)?
+        let (length, _) = whiteboard.Desk.timer(board_sid)
+        whiteboard.Desk.set_timer(board_sid, length, 0)
+        let t = timer_of(board_sid)
+        whiteboard.Telling.tell(board_sid, "timer", std.json.encode(t))
+        t
+    }
+    fn versions(board_sid: str) -> std.Vec<VersionInfo> fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(board_sid, .Viewer)?
+        let all = [shown(v) for v in versions_of(board_sid)?]
+        all.reverse()
+        all
+    }
+    fn version_save(req: VersionSave) -> VersionInfo fails { rpcbin.Fault } { save(whiteboard.need_board(req.board_sid, .Editor)?, req.name)? }
+    fn version_restore(version_sid: str) -> u64 fails { rpcbin.Fault } {
+        let .Some(v) = store.find<Version>(version_sid)? else { fail whiteboard.missing("version `$version_sid`") }
+        let b = whiteboard.need_board(v.board_sid, .Editor)?
+        let d = whiteboard.read_document(v.document)?
+        let _ = save(b, "Before going back to ${v.name}")?
+        whiteboard.canvas.go_back(b, d)?
+    }
+}

@@ -1,0 +1,123 @@
+/// What the domain `talk` does: comments, reactions and votes.
+namespace whiteboard.talk
+
+pub fn comments_on(board_sid: str) -> std.Vec<Comment> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Comment>([store.word_cell("board_sid", board_sid)])? }
+pub fn reactions_on(board_sid: str) -> std.Vec<Reaction> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Reaction>([store.word_cell("board_sid", board_sid)])? }
+pub fn votes_on(board_sid: str) -> std.Vec<Vote> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Vote>([store.word_cell("board_sid", board_sid)])? }
+
+priv fn tell(board_sid: str) needs { whiteboard.Telling } { whiteboard.Telling.tell(board_sid, "talk", "{}") }
+
+/// The item when it is on its board, and what the caller may do there is enough.
+priv fn item_for(sid: str, role: whiteboard.share.Role) -> whiteboard.canvas.Item needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let .Some(i) = store.find<whiteboard.canvas.Item>(sid)? else { fail whiteboard.missing("item `$sid`") }
+    let _ = whiteboard.need_board(i.board_sid, role)?
+    if i.removed_at is .Some(_) { fail whiteboard.missing("item `$sid`") }
+    i
+}
+/// While a vote is open nobody sees how the others voted.
+priv fn as_seen(v: Vote, me: str) -> Vote {
+    let x = v.clone()
+    if x.state == .Open { x.ballots = [b.clone() for b in v.ballots if b.user_sid == me] }
+    x
+}
+priv fn vote_for(sid: str, role: whiteboard.share.Role) -> Vote needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let .Some(v) = store.find<Vote>(sid)? else { fail whiteboard.missing("vote `$sid`") }
+    let _ = whiteboard.need_board(v.board_sid, role)?
+    v
+}
+
+pub layer TalkApi.Live: TalkApi needs { whiteboard.Work } {
+    fn talk_open(board_sid: str) -> Talk fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(board_sid, .Viewer)?
+        let there: std.Set<str> = std.Set.new()
+        for i in whiteboard.canvas.items_on(board_sid)? { let _ = there.insert((i.sid ?? "").clone()) }
+        let me = if whiteboard.users.known()? is .Some(u) { (u.sid ?? "").clone() } else { "" }
+        let votes = [as_seen(v, me) for v in votes_on(board_sid)?]
+        votes.reverse()
+        // What was said on a removed item comes back with it.
+        Talk {
+            comments: [c.clone() for c in comments_on(board_sid)? if c.item_sid == "" || there.contains(c.item_sid)],
+            reactions: [r.clone() for r in reactions_on(board_sid)? if there.contains(r.item_sid)], votes,
+        }
+    }
+    fn comment_add(req: CommentAdd) -> Comment fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(req.board_sid, .Commenter)?
+        let c = Comment { board_sid: req.board_sid.clone(), item_sid: req.item_sid.clone(), parent_sid: req.parent_sid.clone(), x: req.x, y: req.y, text: req.text.clone(), author: whiteboard.users.my_sid()? }
+        if req.parent_sid != "" {
+            let .Some(p) = store.find<Comment>(req.parent_sid)? else { fail store.refused("parent_sid: no comment `${req.parent_sid}`") }
+            if p.board_sid != req.board_sid { fail store.refused("parent_sid: that comment is on another board") }
+            if p.parent_sid != "" { fail store.refused("parent_sid: answer the first comment of the thread") }
+            // A reply is where its thread is.
+            c.item_sid = p.item_sid.clone()
+            c.x = p.x
+            c.y = p.y
+        } else if req.item_sid != "" && item_for(req.item_sid, .Commenter)?.board_sid != req.board_sid { fail store.refused("item_sid: that item is on another board") }
+        tell(req.board_sid)
+        store.put(c)?
+    }
+    fn comment_edit(req: CommentEdit) -> Comment fails { rpcbin.Fault } {
+        let .Some(c) = store.find<Comment>(req.sid)? else { fail whiteboard.missing("comment `${req.sid}`") }
+        let _ = whiteboard.need_board(c.board_sid, .Commenter)?
+        if req.text is .Some(v) {
+            if c.author != whiteboard.users.my_sid()? { fail whiteboard.forbidden("only who wrote a comment changes its text") }
+            c.text = v.clone()
+        }
+        if req.x is .Some(v) { c.x = v }
+        if req.y is .Some(v) { c.y = v }
+        if req.resolved is .Some(v) {
+            if c.parent_sid != "" { fail store.refused("resolved: that is for the first comment of a thread") }
+            c.resolved = v
+        }
+        tell(c.board_sid)
+        store.put(c)?
+    }
+    fn comment_remove(comment_sid: str) -> u32 fails { rpcbin.Fault } {
+        let .Some(c) = store.find<Comment>(comment_sid)? else { fail whiteboard.missing("comment `$comment_sid`") }
+        let mine = c.author == whiteboard.users.my_sid()?
+        let _ = whiteboard.need_board(c.board_sid, if mine { .Commenter } else { .Editor })?
+        let n: u32 = 0
+        for r in comments_on(c.board_sid)? {
+            if (r.sid ?? "") == comment_sid || r.parent_sid == comment_sid { let _ = store.delete<Comment>(r.sid ?? "")?; n += 1 }
+        }
+        tell(c.board_sid)
+        n
+    }
+    fn reaction_toggle(req: ReactionToggle) -> bool fails { rpcbin.Fault } {
+        let i = item_for(req.item_sid, .Commenter)?
+        let me = whiteboard.users.my_sid()?
+        tell(i.board_sid)
+        for r in store.having<Reaction>([store.word_cell("item_sid", req.item_sid)])? {
+            if r.author == me && r.emoji == req.emoji { let _ = store.delete<Reaction>(r.sid ?? "")?; return false }
+        }
+        let _ = store.set(Reaction { board_sid: i.board_sid.clone(), item_sid: req.item_sid.clone(), emoji: req.emoji.clone(), author: me })?
+        true
+    }
+    fn vote_start(req: VoteStart) -> Vote fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(req.board_sid, .Editor)?
+        if req.votes_each < 1 || req.votes_each > 99 { fail store.refused("votes_each: from 1 to 99") }
+        for v in votes_on(req.board_sid)? { if v.state == .Open { let x = v.clone(); x.state = .Closed; let _ = store.set(x)? } }
+        tell(req.board_sid)
+        let title = std.text.trim(req.title).clone()
+        store.put(Vote { board_sid: req.board_sid.clone(), title: if title == "" { "Vote" } else { title }, votes_each: req.votes_each })?
+    }
+    fn vote_cast(req: VoteCast) -> Vote fails { rpcbin.Fault } {
+        let v = vote_for(req.vote_sid, .Commenter)?
+        if v.state != .Open { fail store.refused("this vote is closed") }
+        let i = item_for(req.item_sid, .Commenter)?
+        if i.board_sid != v.board_sid { fail store.refused("item_sid: that item is on another board") }
+        let me = whiteboard.users.my_sid()?
+        v.ballots = [b.clone() for b in v.ballots if !(b.user_sid == me && b.item_sid == req.item_sid)]
+        let used: u64 = req.count.to_u64()
+        for b in v.ballots { if b.user_sid == me { used += b.count.to_u64() } }
+        if used > v.votes_each.to_u64() { fail whiteboard.refused_for("no_votes_left", "you have ${v.votes_each} votes in all") }
+        if req.count > 0 { v.ballots.push(Ballot { user_sid: me.clone(), item_sid: req.item_sid.clone(), count: req.count }) }
+        tell(v.board_sid)
+        as_seen(store.put(v)?, me)
+    }
+    fn vote_close(vote_sid: str) -> Vote fails { rpcbin.Fault } {
+        let v = vote_for(vote_sid, .Editor)?
+        v.state = .Closed
+        tell(v.board_sid)
+        store.put(v)?
+    }
+}

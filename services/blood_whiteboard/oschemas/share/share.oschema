@@ -1,0 +1,63 @@
+# blood_whiteboard.share — who may open a board
+# The Hero itself and its admins may do everything. Anyone else needs to be a member, and becomes one with a link.
+
+Role = "viewer" | "commenter" | "editor"   # each may also do what the one before it may
+
+# Member [rootobject]
+Member = {
+  board_sid: str @ref(board:Board) @index
+  user_sid:  str @ref(users:User) @index
+  role:      Role
+}
+
+# Link [rootobject]
+# Whoever has the token, and the password when there is one, becomes a member.
+Link = {
+  board_sid:     str @ref(board:Board) @index
+  token:         str @index # made by the server
+  role:          Role
+  password_hash: str        # Argon2id; ""=no password. link_make and links leave it out
+  expires?:      otime      # ?=never
+}
+
+LinkInfo = {
+  sid:          str
+  board_sid:    str
+  token:        str
+  role:         Role
+  has_password: bool
+  expires?:     otime
+}
+LinkMake = {
+  board_sid: str
+  role:      Role
+  password:  str   # ""=none; at most 128 characters
+  expires?:  otime # in the future; ?=never
+}
+LinkOpen = {
+  token:    str @nonblank
+  password: str
+}
+MemberPut = {
+  board_sid: str
+  user_sid:  str
+  role:      Role
+}
+MemberRemove = {
+  board_sid: str
+  user_sid:  str
+}
+
+service ShareService {
+  version:     "0.1.0"
+  description: "Members of a board, and links that make someone a member."
+
+  members(board_sid: str) -> [Member] @readonly
+  member_put(req: MemberPut) -> Member
+  member_remove(req: MemberRemove) -> bool
+
+  links(board_sid: str) -> [LinkInfo] @readonly   # newest first
+  link_make(req: LinkMake) -> LinkInfo
+  link_remove(link_sid: str) -> bool              # who came with it stays a member
+  link_open(req: LinkOpen) -> str @auth(public)   # board sid; the caller is a member now
+}

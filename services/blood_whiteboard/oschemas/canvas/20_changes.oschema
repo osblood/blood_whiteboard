@@ -1,0 +1,114 @@
+# blood_whiteboard.canvas — changing what stands on a board
+
+# All on a board, or what changed since a revision.
+Canvas = {
+  revision:   u64
+  items:      [Item]      # back to front
+  connectors: [Connector]
+}
+
+Since = {
+  board_sid: str
+  revision:  u64 # the last one the caller knows
+}
+
+# ?=keep; a content is replaced whole
+ItemEdit = {
+  sid:        str
+  place?:     Place
+  z?:         f64
+  look?:      Look
+  text?:      str
+  link?:      str
+  frame_sid?: str
+  group?:     str
+  locked?:    bool
+  hidden?:    bool
+  shape?:     ShapeKind
+  image?:     str
+  drawing?:   Drawing
+  frame?:     Frame
+  kanban?:    Kanban
+  mindmap?:   Mindmap
+  calendar?:  Calendar
+}
+
+# ?=keep
+ConnectorEdit = {
+  sid:           str
+  from?:         ConnectorEnd
+  to?:           ConnectorEnd
+  route?:        LineRoute
+  label?:        str
+  stroke?:       str
+  stroke_width?: f64
+  dash?:         LineDash
+  z?:            f64
+}
+
+# One step of work: all of it is done, or nothing. In this order: restore, add, edit, remove.
+# A new item may name another new one, in frame_sid or as the end of a connector: "new:<place in add_items>".
+Change = {
+  board_sid:          str
+  client:             str # the window that did it; comes back in the live event, so it can skip its own
+  restore_items:      [str] # sids of removed ones
+  restore_connectors: [str]
+  add_items:          [Item]
+  add_connectors:     [Connector]
+  edit_items:         [ItemEdit]
+  edit_connectors:    [ConnectorEdit]
+  remove_items:       [str] # an item takes its connectors with it, a frame leaves what is in it
+  remove_connectors:  [str]
+}
+
+# What a change did.
+Changed = {
+  revision:           u64
+  items:              [Item]      # as they are now: the added ones first, in the order of add_items
+  connectors:         [Connector] # the same
+  removed_items:      [str]       # sids; restore_items takes them back
+  removed_connectors: [str]       # also those that went with an item
+}
+
+# ── inside one item ─────────────────────────────────────────────────────────
+
+CardPut = {
+  item_sid:  str
+  column_id: str
+  card:      KanbanCard # id ""=a new one; a known id is changed, and moved when it is in another column
+  index?:    u32        # ?=where it is, or last
+}
+ColumnPut = {
+  item_sid: str
+  column:   KanbanColumn # id ""=a new one; the cards of a known one stay as they are
+  index?:   u32          # ?=where it is, or last
+}
+NodePut = {
+  item_sid: str
+  node:     MindmapNode  # id ""=a new one; a known id is changed, and moved with all under it
+  index?:   u32          # among the children of its parent; ?=where it is, or last
+}
+EventPut = {
+  item_sid: str
+  event:    CalendarEvent # id ""=a new one
+}
+# A card, column, node (with all under it) or calendar event.
+PartRef = {
+  item_sid: str
+  id:       str
+}
+
+service CanvasService {
+  version:     "0.1.0"
+  description: "What stands on a board: items and connectors, changed in whole steps."
+
+  canvas_open(board_sid: str) -> Canvas @readonly                     # without what was removed
+  canvas_since(req: Since) -> Canvas @readonly                        # later changes, also removed ones
+  canvas_change(req: Change) -> Changed
+
+  card_put(req: CardPut) -> Item
+  column_put(req: ColumnPut) -> Item
+  node_put(req: NodePut) -> Item
+  event_put(req: EventPut) -> Item
+  part_remove(req: PartRef) -> Item  # not the root of a mindmap, nor the last column
+}

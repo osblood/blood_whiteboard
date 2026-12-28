@@ -1,0 +1,49 @@
+# hero_repo.toml — blood_whiteboard
+
+name        = "blood_whiteboard"
+display     = "Blood Whiteboard"
+description = "Whiteboards to work on together: items, connectors, comments, votes and versions, written in Blood."
+status      = "construction"
+forge_org   = "blood_code"
+forge_repo  = "blood_whiteboard"
+forge_repo_branch = "development"
+
+[[content]]
+name         = "blood_whiteboard_docs"
+path         = "docs"
+display      = "blood_whiteboard Docs"
+description  = "Collection marker over the blood_whiteboard books."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_whiteboard_manual"
+path         = "docs/blood_whiteboard_manual"
+display      = "Blood Whiteboard"
+description  = "The contract, the rules behind it, and how to call it."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []
+
+[[services]]
+name = "blood_whiteboard"
+# The code is in server/. This is the contract. A router of after December 2026 asks the running program itself.
+path = "services/blood_whiteboard"
+display = "Blood Whiteboard"
+description = "Boards, what stands on them, talk, sharing and live sessions, from a program in Blood."
+version = "0.1.0"
+status = "construction"
+prefix = ""
+purpose = ["rpc"]
+implementation = "other"
+# It has one socket, rpc_bin.sock, and that is not declared: hero_router would take another name than
+# `rpc` as another service. Without one it takes the name of the repo.
+sockets = []
+dioxuswidgets = []
+dependencies = []
+
+[[services.binaries]]
+name = "blood_whiteboard"
+server_args = ["--server"]
+description = "The server (--server) and the standard commands."

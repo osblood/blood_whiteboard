@@ -1,0 +1,147 @@
+/// The rules of `canvas` that its schema cannot say. They hold for every row, whoever writes it.
+namespace whiteboard
+
+pub fn is_color(x: str) -> bool {
+    if x.len() != 7 || !x.starts_with("#") { return false }
+    for i in 1..7 {
+        let c = x.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+pub fn check_color(field: str, x: str) fails { rpcbin.Fault } {
+    if x != "" && !is_color(x) { fail store.refused("$field: `$x` is not like #1a2b3c") }
+}
+pub fn check_day(field: str, x: str) fails { rpcbin.Fault } {
+    if x == "" { return () }
+    let _ = std.time.parse_date(x) catch { _ => fail store.refused("$field: `$x` is not a day like 2026-12-31") }
+}
+pub fn check_number(field: str, x: f64) fails { rpcbin.Fault } {
+    if !(x > -10000000.0 && x < 10000000.0) { fail store.refused("$field: a number between -10000000 and 10000000") }
+}
+
+namespace whiteboard.canvas
+
+priv const TEXT_MOST: u64 = 200000
+/// An image as a data URI is in the row itself.
+priv const IMAGE_MOST: u64 = 8000000
+priv const POINTS_MOST: u64 = 200000
+
+/// The next number that no id has. An id is only unique in its item.
+priv fn next_id(ids: std.Vec<str>) -> u64 {
+    let most: u64 = 0
+    for id in ids { most = std.num.max(most, std.num.parse_u64(id) ?? 0) }
+    most + 1
+}
+priv fn check_ids(what: str, ids: std.Vec<str>) fails { rpcbin.Fault } {
+    let seen: std.Set<str> = std.Set.new()
+    for id in ids { if !seen.insert(id.clone()) { fail store.refused("$what: the id `$id` is there twice") } }
+}
+
+priv fn tidy_kanban(mut k: Kanban) fails { rpcbin.Fault } {
+    if k.columns.len() == 0 { fail store.refused("kanban: it has at least one column") }
+    let ids = [c.id.clone() for c in k.columns if c.id != ""]
+    for c in k.columns { for d in c.cards { if d.id != "" { ids.push(d.id.clone()) } } }
+    check_ids("kanban", ids)?
+    let next = next_id(ids)
+    for i in 0..k.columns.len() {
+        if k.columns[i].id == "" { k.columns[i].id = "$next"; next += 1 }
+        whiteboard.check_color("color", k.columns[i].color)?
+        for j in 0..k.columns[i].cards.len() {
+            if k.columns[i].cards[j].id == "" { k.columns[i].cards[j].id = "$next"; next += 1 }
+            whiteboard.check_day("deadline", k.columns[i].cards[j].deadline)?
+        }
+    }
+}
+
+priv fn tidy_mindmap(mut m: Mindmap) fails { rpcbin.Fault } {
+    if m.nodes.len() == 0 { fail store.refused("mindmap: it has at least its root") }
+    let ids = [n.id.clone() for n in m.nodes if n.id != ""]
+    check_ids("mindmap", ids)?
+    let next = next_id(ids)
+    if m.nodes[0].parent != "" { fail store.refused("mindmap: the first node is the root, and has no parent") }
+    let before: std.Set<str> = std.Set.new()
+    for i in 0..m.nodes.len() {
+        if m.nodes[i].id == "" { m.nodes[i].id = "$next"; next += 1 }
+        whiteboard.check_color("color", m.nodes[i].color)?
+        if i > 0 {
+            if m.nodes[i].parent == "" { m.nodes[i].parent = m.nodes[0].id.clone() }
+            if !before.contains(m.nodes[i].parent) { fail store.refused("mindmap: `${m.nodes[i].id}` stands before its parent `${m.nodes[i].parent}`, or that is not there") }
+        }
+        let _ = before.insert(m.nodes[i].id.clone())
+    }
+}
+
+priv fn tidy_calendar(mut c: Calendar) fails { rpcbin.Fault } {
+    let ids = [e.id.clone() for e in c.events if e.id != ""]
+    check_ids("calendar", ids)?
+    let next = next_id(ids)
+    whiteboard.check_day("date", c.date)?
+    for i in 0..c.events.len() {
+        if c.events[i].id == "" { c.events[i].id = "$next"; next += 1 }
+        if c.events[i].date == "" { fail store.refused("calendar: an event has a date") }
+        whiteboard.check_day("date", c.events[i].date)?
+        whiteboard.check_color("color", c.events[i].color)?
+    }
+}
+
+priv fn check_drawing(d: Drawing) fails { rpcbin.Fault } {
+    let n: u64 = 0
+    for s in d.strokes {
+        if s.points.len() % 2 != 0 { fail store.refused("drawing: a stroke has an x and a y for each point") }
+        n += s.points.len()
+        for p in s.points { whiteboard.check_number("drawing", p)? }
+    }
+    if n > POINTS_MOST { fail store.refused("drawing: at most ${POINTS_MOST / 2} points") }
+}
+
+/// What a kind has when it is made without content.
+priv fn fill_in(mut x: Item) {
+    match x.kind {
+        .Drawing => if x.drawing is .None { x.drawing = .Some(Drawing {}) },
+        .Frame => if x.frame is .None { x.frame = .Some(Frame {}) },
+        .Calendar => if x.calendar is .None { x.calendar = .Some(Calendar {}) },
+        .Mindmap => if x.mindmap is .None { x.mindmap = .Some(Mindmap { nodes: [MindmapNode { id: "", text: "Central idea" }] }) },
+        .Kanban => if x.kanban is .None {
+            x.kanban = .Some(Kanban { columns: [
+                KanbanColumn { id: "", title: "To do", color: "#0090ff" }, KanbanColumn { id: "", title: "Doing", color: "#ffb224" }, KanbanColumn { id: "", title: "Done", color: "#30a46c" },
+            ] })
+        },
+        _ => (),
+    }
+}
+
+impl store.Rules for Item {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        fill_in(mut x)
+        let wrong = if x.drawing is .Some(_) && x.kind != .Drawing { "drawing" }
+            else if x.frame is .Some(_) && x.kind != .Frame { "frame" }
+            else if x.kanban is .Some(_) && x.kind != .Kanban { "kanban" }
+            else if x.mindmap is .Some(_) && x.kind != .Mindmap { "mindmap" }
+            else if x.calendar is .Some(_) && x.kind != .Calendar { "calendar" } else { "" }
+        if wrong != "" { fail store.refused("$wrong: a ${store.word(x.kind)} has none") }
+        if x.kind == .Frame && x.frame_sid != "" { fail store.refused("frame_sid: a frame is not in another frame") }
+        for (name, v) in [("x", x.place.x), ("y", x.place.y), ("width", x.place.width), ("height", x.place.height), ("rotation", x.place.rotation), ("z", x.z)] { whiteboard.check_number(name, v)? }
+        if x.place.width < 0.0 || x.place.height < 0.0 { fail store.refused("place: a width and a height are not below 0") }
+        for (name, v) in [("fill", x.look.fill.clone()), ("stroke", x.look.stroke.clone()), ("text_color", x.look.text_color.clone())] { whiteboard.check_color(name, v)? }
+        if !(x.look.opacity >= 0.0 && x.look.opacity <= 1.0) { fail store.refused("opacity: from 0 to 1") }
+        if !(x.look.stroke_width >= 0.0 && x.look.stroke_width <= 200.0) { fail store.refused("stroke_width: from 0 to 200") }
+        if !(x.look.font_size >= 1.0 && x.look.font_size <= 1000.0) { fail store.refused("font_size: from 1 to 1000") }
+        if x.text.len() > TEXT_MOST { fail store.refused("text: at most $TEXT_MOST bytes") }
+        if x.image.len() > IMAGE_MOST { fail store.refused("image: at most $IMAGE_MOST bytes") }
+        let was = x.clone()
+        if was.drawing is .Some(d) { check_drawing(d)? }
+        if was.kanban is .Some(k) { let c = k.clone(); tidy_kanban(mut c)?; x.kanban = .Some(c) }
+        if was.mindmap is .Some(m) { let c = m.clone(); tidy_mindmap(mut c)?; x.mindmap = .Some(c) }
+        if was.calendar is .Some(m) { let c = m.clone(); tidy_calendar(mut c)?; x.calendar = .Some(c) }
+    }
+}
+
+impl store.Rules for Connector {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        for (name, v) in [("from.x", x.r#from.x), ("from.y", x.r#from.y), ("to.x", x.to.x), ("to.y", x.to.y), ("z", x.z)] { whiteboard.check_number(name, v)? }
+        whiteboard.check_color("stroke", x.stroke)?
+        if !(x.stroke_width >= 0.0 && x.stroke_width <= 200.0) { fail store.refused("stroke_width: from 0 to 200") }
+        if x.r#from.item_sid != "" && x.r#from.item_sid == x.to.item_sid { fail store.refused("connector: both ends are on the same item") }
+    }
+}

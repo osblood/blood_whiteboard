@@ -1,0 +1,73 @@
+/// Who may do what. All of it stands here: a method says which role it needs, and gets the board.
+///
+/// This Hero and its admins may do everything. Anyone else is a member of a board, with a role, or sees nothing.
+namespace whiteboard
+
+/// What the methods work with.
+pub bundle Work = { sql.Db, store.Place, std.sys.Clock, std.sys.Random, rpcbin.Caller, Desk, Telling }
+
+pub fn missing(what: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32002, text: "$what not found" } }
+pub fn forbidden(text: str) -> rpcbin.Fault { rpcbin.Fault { status: 4, code: -32054, text: text.clone() } }
+/// A refusal that a program can tell from others: `reason` is a word for it.
+pub fn refused_for(reason: str, text: str) -> rpcbin.Fault { store.refused_as(text, "{\"reason\":\"$reason\"}") }
+
+pub fn now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+pub fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000).to_u64() }
+/// Whether a moment is over.
+pub fn is_past(t: rpcbin.Time) -> bool needs { std.sys.Clock } { t.secs <= now().to_i64() }
+pub fn time_now() -> rpcbin.Time needs { std.sys.Clock } { rpcbin.Time { secs: now().to_i64() } }
+
+pub fn is_admin() -> bool needs { rpcbin.Caller } { let who = rpcbin.Caller.who(); who.box || who.admin }
+pub fn need_admin() needs { rpcbin.Caller } fails { rpcbin.Fault } {
+    if !is_admin() { fail forbidden("only for this Hero and its admins") }
+}
+
+priv fn rank(r: whiteboard.share.Role) -> u64 { match r { .Viewer => 1, .Commenter => 2, .Editor => 3 } }
+
+/// The role of the caller on a board; 0: none.
+priv fn rank_on(board_sid: str) -> u64 needs { Work } fails { rpcbin.Fault } {
+    if is_admin() { return 3 }
+    let .Some(me) = whiteboard.users.known()? else { return 0 }
+    if whiteboard.share.member_of(board_sid, me.sid ?? "")? is .Some(m) { rank(m.role) } else { 0 }
+}
+
+/// The board, also when it is in the trash. A board the caller may not see does not exist for them.
+pub fn any_board(sid: str, role: whiteboard.share.Role) -> whiteboard.board.Board needs { Work } fails { rpcbin.Fault } {
+    let .Some(b) = store.find<whiteboard.board.Board>(sid)? else { fail missing("board `$sid`") }
+    let has = rank_on(sid)?
+    if has == 0 { fail missing("board `$sid`") }
+    if has < rank(role) { fail forbidden("this needs the role ${store.word(role)} on the board") }
+    b
+}
+
+/// The board when the caller has at least this role and it is not in the trash.
+pub fn need_board(sid: str, role: whiteboard.share.Role) -> whiteboard.board.Board needs { Work } fails { rpcbin.Fault } {
+    let b = any_board(sid, role)?
+    if b.trashed_at is .Some(_) { fail rpcbin.Fault { status: 1, code: -32002, text: "board `$sid` is in the trash", data: .Some("{\"reason\":\"board_trashed\"}") } }
+    b
+}
+
+/// What to call in place of a method that `oschema` made for a stored type and that would go around the rules.
+priv fn instead_of(domain: str, name: str) -> str {
+    let kinds: Vec<(str, str)> = [
+        ("workspace_", "workspace_make, workspace_edit or workspace_remove"),
+        ("board_", "board_make, board_edit, board_trash or board_purge"),
+        ("item_", "canvas_change"), ("connector_", "canvas_change"),
+        ("comment_", "comment_add, comment_edit or comment_remove"), ("reaction_", "reaction_toggle"),
+        ("vote_", "vote_start, vote_cast or vote_close"), ("version_", "version_save or version_restore"),
+        ("member_", "member_put or member_remove"), ("link_", "links, link_make or link_remove"), ("user_", "me_edit"),
+    ]
+    for (start, other) in kinds { if name.starts_with(start) { return other.clone() } }
+    "board_import"
+}
+
+/// Looked at before each call. `own`: the method is one of ours, not one made for a stored type.
+pub fn may_call(m: rpcbin.Method, own: bool, who: rpcbin.SessionInfo) fails { rpcbin.Fault } {
+    if who.vid != 0 { fail store.refused("vault ${who.vid}: this service keeps vault 0 only") }
+    if own { return () }
+    who.require_admin()?
+    let parts = m.full.split("/")
+    let (domain, name) = (parts[parts.len() - 2].clone(), parts[parts.len() - 1].clone())
+    // The rows of links have the hashes of passwords.
+    if !m.reads || name.starts_with("link_") { fail store.refused("$name is refused: use ${instead_of(domain, name)}") }
+}

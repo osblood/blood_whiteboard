@@ -1,0 +1,159 @@
+# blood_whiteboard.canvas — what stands on a board: items, and connectors between them
+# Lengths are board px, angles degrees clockwise, colors hex; ""=that of the theme.
+
+ItemKind = "sticky" | "text" | "shape" | "document" | "frame" | "drawing" | "image" | "emoji" | "kanban" | "mindmap" | "calendar" | "webpage"
+
+ShapeKind = "rectangle" | "rounded" | "ellipse" | "triangle" | "diamond" | "parallelogram" | "pentagon" | "hexagon" | "star" | "cylinder" | "cloud" | "callout" | "arrow"
+
+LineDash = "solid" | "dashed" | "dotted"
+HorizontalAlign = "left" | "center" | "right"
+VerticalAlign = "top" | "middle" | "bottom"
+FontKind = "sans" | "serif" | "mono" | "hand"
+
+# Where an item is.
+Place = {
+  x:        f64 # left
+  y:        f64 # top
+  width:    f64
+  height:   f64
+  rotation: f64
+}
+
+# How an item looks. All kinds have the same fields; one that a kind does not use has no effect.
+Look = {
+  fill:         str
+  stroke:       str
+  stroke_width: f64 = 2.0
+  dash:         LineDash = "solid"
+  opacity:      f64 = 1.0          # 0..1
+  text_color:   str
+  font:         FontKind = "sans"
+  font_size:    f64 = 16.0
+  bold:         bool
+  italic:       bool
+  align:        HorizontalAlign = "center"
+  valign:       VerticalAlign = "middle"
+}
+
+# ── content of one kind ─────────────────────────────────────────────────────
+
+# drawing
+Drawing = {
+  strokes:     [Stroke]
+  highlighter: bool     # wide, and what is under it stays visible
+}
+Stroke = {
+  points: [f64] # x0,y0,x1,y1,… from the top left of the item
+}
+
+# frame
+Frame = {
+  slide: u32 # place in the presentation, from 1; 0=not in it
+}
+
+# kanban
+Kanban = {
+  columns: [KanbanColumn] # left to right
+}
+KanbanColumn = {
+  id:    str          # unique in its item; set by the server when ""
+  title: str
+  color: str
+  limit: u32          # most cards; 0=no limit
+  cards: [KanbanCard] # top to bottom
+}
+KanbanCard = {
+  id:       str  # unique in its item; set by the server when ""
+  title:    str
+  notes:    str  # md
+  deadline: str  # YYYY-MM-DD; ""=none
+  tags:     [str]
+  done:     bool
+}
+
+# mindmap
+MindmapDirection = "right" | "down"
+Mindmap = {
+  direction: MindmapDirection = "right"
+  nodes:     [MindmapNode] # the first is the root; children of one parent stand in this order
+}
+MindmapNode = {
+  id:        str  # unique in its item; set by the server when ""
+  parent:    str  # id of a node before it; ""=the root
+  text:      str
+  color:     str  # ""=that of its parent
+  notes:     str  # md
+  link:      str
+  collapsed: bool
+}
+
+# calendar
+CalendarView = "month" | "week" | "day"
+Calendar = {
+  view:   CalendarView = "month"
+  date:   str              # YYYY-MM-DD, a day in what is shown
+  events: [CalendarEvent]
+}
+CalendarEvent = {
+  id:    str # set by the server when ""
+  date:  str # YYYY-MM-DD
+  title: str
+  color: str
+}
+
+# Item [rootobject]
+# One thing on a board. `kind` says which of the optional contents it has: the one with the same name, or none.
+Item = {
+  board_sid:   str @ref(board:Board) @index
+  kind:        ItemKind @index
+  place:       Place
+  z:           f64          # higher is in front
+  look:        Look
+  text:        str          # words on it; title of a frame, kanban, mindmap, calendar; the emoji itself; md in a document
+  link:        str          # URL; the page of a webpage
+  frame_sid:   str          # frame it moves with; ""=none
+  group:       str          # items with the same word move together; ""=none
+  locked:      bool
+  hidden:      bool
+  shape:       ShapeKind = "rectangle"
+  image:       str          # URL, or a data URI
+  drawing?:    Drawing
+  frame?:      Frame
+  kanban?:     Kanban
+  mindmap?:    Mindmap
+  calendar?:   Calendar
+  author:      str          # user sid; set by the server
+  revision:    u64          # of the board at its last change; set by the server
+  removed_at?: otime        # ?=it is on the board; a removed one can be restored
+}
+
+# ── connectors ──────────────────────────────────────────────────────────────
+
+LineRoute = "straight" | "curved" | "elbow"
+Side = "auto" | "top" | "right" | "bottom" | "left"
+LineEnd = "none" | "arrow" | "triangle" | "circle" | "diamond"
+
+# One end of a connector: on an item, or loose.
+ConnectorEnd = {
+  item_sid: str        # ""=loose, at x,y
+  side:     Side = "auto"
+  x:        f64
+  y:        f64
+  cap:      LineEnd = "none"
+}
+
+# Connector [rootobject]
+Connector = {
+  board_sid:    str @ref(board:Board) @index
+  from:         ConnectorEnd
+  to:           ConnectorEnd
+  route:        LineRoute = "curved"
+  label:        str
+  stroke:       str
+  stroke_width: f64 = 2.0
+  dash:         LineDash = "solid"
+  z:            f64
+  author:       str      # user sid; set by the server
+  revision:     u64      # as with Item
+  removed_at?:  otime
+}

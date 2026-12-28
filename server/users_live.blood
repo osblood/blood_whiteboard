@@ -1,0 +1,53 @@
+/// What the domain `users` does: each caller is one user, made at the first call that needs one.
+namespace whiteboard.users
+
+priv const COLORS: Vec<str> = ["#e5484d", "#f76b15", "#ffb224", "#30a46c", "#12a594", "#0090ff", "#3e63dd", "#8e4ec6", "#d6409f"]
+
+/// The identity of the caller, and a first name for it.
+priv fn identity() -> (str, str) needs { rpcbin.Caller } {
+    let who = rpcbin.Caller.who()
+    let user = who.user_key ?? ""
+    let peer = who.router_key ?? ""
+    if user != "" { return ("user:$user", "User ${short(user)}") }
+    if who.box { return ("box", "Me") }
+    if peer != "" { return ("peer:$peer", "Peer ${short(peer)}") }
+    ("anonymous", "Guest")
+}
+priv fn short(key: str) -> str { key[0..key.floor_char_boundary(std.num.min(key.len(), 6))].clone() }
+
+/// The user of the caller, when there is one already.
+pub fn known() -> std.Option<User> needs { sql.Db, store.Place, rpcbin.Caller } fails { rpcbin.Fault } {
+    let (id, _) = identity()
+    let all = store.having<User>([store.word_cell("identity", id)])?
+    if all.len() > 0 { .Some(all[0].clone()) } else { .None }
+}
+
+/// The user of the caller.
+pub fn mine() -> User needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault } {
+    if known()? is .Some(u) { return u.clone() }
+    let (id, name) = identity()
+    let n = store.sids<User>()?.len()
+    store.put(User { name, color: COLORS[n % COLORS.len()].clone(), identity: id })?
+}
+pub fn my_sid() -> str needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault } { (mine()?.sid ?? "").clone() }
+
+pub layer UsersApi.Live: UsersApi needs { whiteboard.Work } {
+    fn me() -> User fails { rpcbin.Fault } { mine()? }
+    fn me_edit(req: MeEdit) -> User fails { rpcbin.Fault } {
+        let u = mine()?
+        if req.name is .Some(v) { u.name = std.text.trim(v).clone() }
+        if req.color is .Some(v) { u.color = v.clone() }
+        if req.avatar is .Some(v) { u.avatar = v.clone() }
+        store.put(u)?
+    }
+    fn people(board_sid: str) -> std.Vec<User> fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(board_sid, .Viewer)?
+        let here: std.Set<str> = std.Set.new()
+        for i in whiteboard.canvas.items_on(board_sid)? { let _ = here.insert(i.author.clone()) }
+        for m in whiteboard.share.members_of(board_sid)? { let _ = here.insert(m.user_sid.clone()) }
+        for p in whiteboard.Desk.who_is_on(board_sid, whiteboard.now_ms()) { let _ = here.insert(p.user_sid.clone()) }
+        let out: std.Vec<User> = []
+        for sid in here.items() { if sid != "" && store.find<User>(sid)? is .Some(u) { out.push(u.clone()) } }
+        out
+    }
+}

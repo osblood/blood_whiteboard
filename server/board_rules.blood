@@ -1,0 +1,12 @@
+/// The rules of `board` that its schema cannot say.
+namespace whiteboard.board
+
+impl store.Rules for Workspace {
+    fn before(mut x: Self) fails { rpcbin.Fault } { if x.name.len() > 200 { fail store.refused("name: at most 200 bytes") } }
+}
+impl store.Rules for Board {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        if x.name.len() > 200 { fail store.refused("name: at most 200 bytes") }
+        whiteboard.check_color("background", x.background.color)?
+    }
+}

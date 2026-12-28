@@ -1,0 +1,419 @@
+/// What the domain `canvas` does. Everything that changes a canvas goes through a `Step`: it gives the
+/// rows their new revision, and at the end the board, and tells who is watching.
+namespace whiteboard.canvas
+
+priv const ROWS_MOST: u64 = 10000
+
+/// All rows of a board, also those that were removed.
+pub fn all_items(board_sid: str) -> std.Vec<Item> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Item>([store.word_cell("board_sid", board_sid)])? }
+pub fn all_connectors(board_sid: str) -> std.Vec<Connector> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Connector>([store.word_cell("board_sid", board_sid)])? }
+
+/// What is on the board, back to front.
+pub fn items_on(board_sid: str) -> std.Vec<Item> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let all = [i.clone() for i in all_items(board_sid)? if i.removed_at is .None]
+    all.sort_by { a, b => if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { (a.sid ?? "").cmp(b.sid ?? "") } }
+    all
+}
+pub fn connectors_on(board_sid: str) -> std.Vec<Connector> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let all = [c.clone() for c in all_connectors(board_sid)? if c.removed_at is .None]
+    all.sort_by { a, b => if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { (a.sid ?? "").cmp(b.sid ?? "") } }
+    all
+}
+
+/// One step of work on a board: all rows it changes get the same revision.
+pub struct Step { pub board: whiteboard.board.Board, pub revision: u64, pub me: str, pub items: std.Vec<str>, pub connectors: std.Vec<str>, pub removed_items: std.Vec<str>, pub removed_connectors: std.Vec<str> }
+
+pub fn Step.begin(board: whiteboard.board.Board) -> Step needs { whiteboard.Work } fails { rpcbin.Fault } {
+    Step { board: board.clone(), revision: board.revision + 1, me: whiteboard.users.my_sid()?, items: [], connectors: [], removed_items: [], removed_connectors: [] }
+}
+priv fn note(mut all: std.Vec<str>, sid: str) { if !all.contains(sid) { all.push(sid.clone()) } }
+
+/// Writes an item. One without a sid is new, and of the caller.
+pub fn Step.put_item(mut s: Step, x: Item) -> str needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let i = x.clone()
+    i.board_sid = (s.board.sid ?? "").clone()
+    i.revision = s.revision
+    if (i.sid ?? "") == "" { i.author = s.me.clone() }
+    if i.frame_sid != "" {
+        let f = store.find<Item>(i.frame_sid)?
+        let good = f is .Some(v) && v.kind == .Frame && v.board_sid == i.board_sid
+        if !good { fail store.refused("frame_sid: no frame `${i.frame_sid}` on this board") }
+        // What is on the board is not in a frame that is not.
+        if i.removed_at is .None && f is .Some(v) && v.removed_at is .Some(_) { i.frame_sid = "" }
+    }
+    let sid = store.set(i)?
+    note(mut s.items, sid)
+    sid
+}
+pub fn Step.put_connector(mut s: Step, x: Connector) -> str needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let c = x.clone()
+    c.board_sid = (s.board.sid ?? "").clone()
+    c.revision = s.revision
+    if (c.sid ?? "") == "" { c.author = s.me.clone() }
+    for end in [c.r#from.item_sid.clone(), c.to.item_sid.clone()] {
+        if end == "" { continue }
+        let good = store.find<Item>(end)? is .Some(v) && v.board_sid == c.board_sid && v.removed_at is .None
+        if !good { fail store.refused("connector: no item `$end` on this board") }
+    }
+    let sid = store.set(c)?
+    note(mut s.connectors, sid)
+    sid
+}
+priv fn Step.item(s: Step, sid: str) -> Item needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    if store.find<Item>(sid)? is .Some(i) && i.board_sid == (s.board.sid ?? "") { return i.clone() }
+    fail whiteboard.missing("item `$sid`")
+}
+priv fn Step.connector(s: Step, sid: str) -> Connector needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    if store.find<Connector>(sid)? is .Some(c) && c.board_sid == (s.board.sid ?? "") { return c.clone() }
+    fail whiteboard.missing("connector `$sid`")
+}
+/// Takes items and connectors off the board. Twice is no fault: two people may remove the same one.
+pub fn Step.remove(mut s: Step, items: std.Vec<str>, connectors: std.Vec<str>) needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let at: std.Option<rpcbin.Time> = .Some(whiteboard.time_now())
+    let gone: std.Set<str> = std.Set.new()
+    for sid in connectors {
+        let c = s.connector(sid)?
+        if c.removed_at is .None { s.take_connector(c, at)? }
+    }
+    for sid in items {
+        let i = s.item(sid)?
+        if i.removed_at is .Some(_) { continue }
+        i.removed_at = at
+        let _ = s.put_item(i)?
+        let _ = gone.insert(sid.clone())
+        note(mut s.removed_items, sid)
+    }
+    if gone.len() == 0 { return () }
+    for c in connectors_on(s.board.sid ?? "")? {
+        if gone.contains(c.r#from.item_sid) || gone.contains(c.to.item_sid) { s.take_connector(c, at)? }
+    }
+    // What was in a frame stays, and is in no frame.
+    for i in items_on(s.board.sid ?? "")? {
+        if gone.contains(i.frame_sid) { let x = i.clone(); x.frame_sid = ""; let _ = s.put_item(x)? }
+    }
+}
+priv fn Step.take_connector(mut s: Step, c: Connector, at: std.Option<rpcbin.Time>) needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let x = c.clone()
+    x.removed_at = at
+    x.revision = s.revision
+    let sid = store.set(x)?
+    note(mut s.connectors, sid)
+    note(mut s.removed_connectors, sid)
+}
+priv fn Step.restore(mut s: Step, items: std.Vec<str>, connectors: std.Vec<str>) needs { whiteboard.Work } fails { rpcbin.Fault } {
+    // Frames first, then what may be in them, then connectors, which need their ends.
+    let inside: std.Vec<Item> = []
+    for sid in items {
+        let x = s.item(sid)?
+        x.removed_at = .None
+        if x.kind == .Frame { let _ = s.put_item(x)? } else { inside.push(x) }
+    }
+    for x in inside { let _ = s.put_item(x)? }
+    for sid in connectors { let c = s.connector(sid)?; c.removed_at = .None; let _ = s.put_connector(c)? }
+}
+
+/// Writes the board and tells who is watching. Without any change there is no new revision.
+pub fn Step.finish(move s: Step, client: str) -> u64 needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let sid = (s.board.sid ?? "").clone()
+    if s.items.len() + s.connectors.len() == 0 { return s.board.revision }
+    let b = s.board.clone()
+    b.revision = s.revision
+    let _ = store.set(b)?
+    whiteboard.Desk.step(sid, s.revision, s.items, s.connectors)
+    whiteboard.Telling.tell(sid, "canvas", "{\"revision\":${s.revision},\"client\":${std.json.encode(client.clone())}}")
+    s.revision
+}
+
+/// The sid for `new:<n>`, the n-th item that is added.
+priv fn real(sid: str, made: std.Vec<str>) -> str fails { rpcbin.Fault } {
+    if !sid.starts_with("new:") { return sid.clone() }
+    let n = std.num.parse_u64(sid[4..sid.len()].clone()) catch { _ => fail store.refused("`$sid`: after new: comes a number") }
+    if n >= made.len() { fail store.refused("`$sid`: there are ${made.len()} new items") }
+    made[n].clone()
+}
+
+priv fn edited(x: Item, e: ItemEdit) -> Item {
+    let i = x.clone()
+    if e.place is .Some(v) { i.place = v.clone() }
+    if e.z is .Some(v) { i.z = v }
+    if e.look is .Some(v) { i.look = v.clone() }
+    if e.text is .Some(v) { i.text = v.clone() }
+    if e.link is .Some(v) { i.link = v.clone() }
+    if e.frame_sid is .Some(v) { i.frame_sid = v.clone() }
+    if e.group is .Some(v) { i.group = v.clone() }
+    if e.locked is .Some(v) { i.locked = v }
+    if e.hidden is .Some(v) { i.hidden = v }
+    if e.shape is .Some(v) { i.shape = v }
+    if e.image is .Some(v) { i.image = v.clone() }
+    if e.drawing is .Some(v) { i.drawing = .Some(v.clone()) }
+    if e.frame is .Some(v) { i.frame = .Some(v.clone()) }
+    if e.kanban is .Some(v) { i.kanban = .Some(v.clone()) }
+    if e.mindmap is .Some(v) { i.mindmap = .Some(v.clone()) }
+    if e.calendar is .Some(v) { i.calendar = .Some(v.clone()) }
+    i
+}
+priv fn edited_connector(x: Connector, e: ConnectorEdit) -> Connector {
+    let c = x.clone()
+    if e.r#from is .Some(v) { c.r#from = v.clone() }
+    if e.to is .Some(v) { c.to = v.clone() }
+    if e.route is .Some(v) { c.route = v }
+    if e.label is .Some(v) { c.label = v.clone() }
+    if e.stroke is .Some(v) { c.stroke = v.clone() }
+    if e.stroke_width is .Some(v) { c.stroke_width = v }
+    if e.dash is .Some(v) { c.dash = v }
+    if e.z is .Some(v) { c.z = v }
+    c
+}
+
+/// Adds items and connectors that name each other with `new:<n>`. Gives the sids of the items.
+pub fn Step.add(mut s: Step, items: std.Vec<Item>, connectors: std.Vec<Connector>) -> std.Vec<str> needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let made: std.Vec<str> = []
+    for x in items {
+        let i = x.clone()
+        i.sid = .None
+        i.removed_at = .None
+        if i.frame_sid.starts_with("new:") { i.frame_sid = "" }
+        made.push(s.put_item(i)?)
+    }
+    // A frame may come after what is in it.
+    for n in 0..items.len() {
+        if items[n].frame_sid.starts_with("new:") {
+            let i = s.item(made[n])?
+            i.frame_sid = real(items[n].frame_sid, made)?
+            let _ = s.put_item(i)?
+        }
+    }
+    for x in connectors {
+        let c = x.clone()
+        c.sid = .None
+        c.removed_at = .None
+        c.r#from.item_sid = real(c.r#from.item_sid, made)?
+        c.to.item_sid = real(c.to.item_sid, made)?
+        let _ = s.put_connector(c)?
+    }
+    made
+}
+
+/// The item with a part changed, in a step of its own.
+priv fn save_part(x: Item) -> Item needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let s = Step.begin(whiteboard.need_board(x.board_sid, .Editor)?)?
+    let sid = s.put_item(x)?
+    let _ = Step.finish(move s, "")?
+    store.get<Item>(sid)?
+}
+priv fn part_of(sid: str) -> Item needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let .Some(i) = store.find<Item>(sid)? else { fail whiteboard.missing("item `$sid`") }
+    let _ = whiteboard.need_board(i.board_sid, .Editor)?
+    if i.removed_at is .Some(_) { fail whiteboard.missing("item `$sid`") }
+    i
+}
+priv fn no_part(what: str, id: str) -> rpcbin.Fault { whiteboard.missing("$what `$id`") }
+priv fn at(index: std.Option<u32>, most: u64) -> u64 { if index is .Some(n) { std.num.min(n.to_u64(), most) } else { most } }
+
+pub layer CanvasApi.Live: CanvasApi needs { whiteboard.Work } {
+    fn canvas_open(board_sid: str) -> Canvas fails { rpcbin.Fault } {
+        let b = whiteboard.need_board(board_sid, .Viewer)?
+        Canvas { revision: b.revision, items: items_on(board_sid)?, connectors: connectors_on(board_sid)? }
+    }
+    fn canvas_since(req: Since) -> Canvas fails { rpcbin.Fault } {
+        let b = whiteboard.need_board(req.board_sid, .Viewer)?
+        if whiteboard.Desk.since(req.board_sid, req.revision, b.revision) is .Some(rows) {
+            let (items, connectors) = rows
+            return Canvas { revision: b.revision, items: store.rows_of<Item>(items)?, connectors: store.rows_of<Connector>(connectors)? }
+        }
+        Canvas {
+            revision: b.revision, items: [i.clone() for i in all_items(req.board_sid)? if i.revision > req.revision],
+            connectors: [c.clone() for c in all_connectors(req.board_sid)? if c.revision > req.revision],
+        }
+    }
+    fn canvas_change(req: Change) -> Changed fails { rpcbin.Fault } {
+        let b = whiteboard.need_board(req.board_sid, .Editor)?
+        if req.restore_items.len() + req.restore_connectors.len() + req.add_items.len() + req.add_connectors.len() + req.edit_items.len() + req.edit_connectors.len() + req.remove_items.len() + req.remove_connectors.len() > ROWS_MOST { fail store.refused("at most $ROWS_MOST rows in one step") }
+        let s = Step.begin(b)?
+        s.restore(req.restore_items, req.restore_connectors)?
+        let _ = s.add(req.add_items, req.add_connectors)?
+        for e in req.edit_items { let i = s.item(e.sid)?; let _ = s.put_item(edited(i, e))? }
+        for e in req.edit_connectors {
+            let c = s.connector(e.sid)?
+            // One whose item somebody else just removed is gone; that is no fault of who edits it.
+            if c.removed_at is .None { let _ = s.put_connector(edited_connector(c, e))? }
+        }
+        s.remove(req.remove_items, req.remove_connectors)?
+        let (items, connectors) = (new_first(s.items, req.restore_items), new_first(s.connectors, req.restore_connectors))
+        let (removed_items, removed_connectors) = (s.removed_items.clone(), s.removed_connectors.clone())
+        let revision = Step.finish(move s, req.client)?
+        Changed {
+            revision, items: [i.clone() for i in store.rows_of<Item>(items)? if i.removed_at is .None],
+            connectors: [c.clone() for c in store.rows_of<Connector>(connectors)? if c.removed_at is .None], removed_items, removed_connectors,
+        }
+    }
+    fn card_put(req: CardPut) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        let .Some(old) = i.kanban else { fail store.refused("item `${req.item_sid}` is no kanban") }
+        let k = old.clone()
+        let to = k.columns.find_index { c => c.id == req.column_id } ?? k.columns.len()
+        if to == k.columns.len() { fail no_part("column", req.column_id) }
+        let place: std.Option<u64> = .None
+        if req.card.id != "" {
+            let found = false
+            for n in 0..k.columns.len() {
+                let left = [c.clone() for c in k.columns[n].cards if c.id != req.card.id]
+                if left.len() == k.columns[n].cards.len() { continue }
+                found = true
+                if n == to { for j in 0..k.columns[n].cards.len() { if k.columns[n].cards[j].id == req.card.id { place = .Some(j) } } }
+                k.columns[n].cards = left
+            }
+            if !found { fail no_part("card", req.card.id) }
+        }
+        let many = k.columns[to].cards.len()
+        let moved = req.card.id == "" || place is .None
+        if moved && k.columns[to].limit > 0 && many >= k.columns[to].limit.to_u64() { fail whiteboard.refused_for("column_full", "`${k.columns[to].title}` has room for ${k.columns[to].limit} cards") }
+        let n = if req.index is .None && place is .Some(p) { p } else { at(req.index, many) }
+        k.columns[to].cards = with_at(k.columns[to].cards, n, req.card)
+        i.kanban = .Some(k)
+        save_part(i)?
+    }
+    fn column_put(req: ColumnPut) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        let .Some(old) = i.kanban else { fail store.refused("item `${req.item_sid}` is no kanban") }
+        let k = old.clone()
+        let c = req.column.clone()
+        let n = at(req.index, k.columns.len())
+        if c.id != "" {
+            let was = k.columns.find_index { x => x.id == c.id } ?? k.columns.len()
+            if was == k.columns.len() { fail no_part("column", c.id) }
+            c.cards = k.columns[was].cards.clone()
+            k.columns = [x.clone() for x in k.columns if x.id != c.id]
+            n = if req.index is .None { was } else { at(req.index, k.columns.len()) }
+        }
+        k.columns = with_at(k.columns, n, c)
+        i.kanban = .Some(k)
+        save_part(i)?
+    }
+    fn node_put(req: NodePut) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        let .Some(old) = i.mindmap else { fail store.refused("item `${req.item_sid}` is no mindmap") }
+        let m = old.clone()
+        m.nodes = put_node(m.nodes, req.node, req.index)?
+        i.mindmap = .Some(m)
+        save_part(i)?
+    }
+    fn event_put(req: EventPut) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        let .Some(old) = i.calendar else { fail store.refused("item `${req.item_sid}` is no calendar") }
+        let c = old.clone()
+        if req.event.id == "" { c.events.push(req.event.clone()) } else {
+            let n = c.events.find_index { e => e.id == req.event.id } ?? c.events.len()
+            if n == c.events.len() { fail no_part("event", req.event.id) }
+            c.events[n] = req.event.clone()
+        }
+        i.calendar = .Some(c)
+        save_part(i)?
+    }
+    fn part_remove(req: PartRef) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        if i.kanban is .Some(old) {
+            let k = old.clone()
+            let columns = [c.clone() for c in k.columns if c.id != req.id]
+            if columns.len() < k.columns.len() {
+                if columns.len() == 0 { fail store.refused("a kanban keeps at least one column") }
+                k.columns = columns
+            } else {
+                let found = false
+                for n in 0..k.columns.len() {
+                    let left = [c.clone() for c in k.columns[n].cards if c.id != req.id]
+                    if left.len() < k.columns[n].cards.len() { found = true; k.columns[n].cards = left }
+                }
+                if !found { fail no_part("card or column", req.id) }
+            }
+            i.kanban = .Some(k)
+        } else if i.mindmap is .Some(old) {
+            let m = old.clone()
+            if m.nodes[0].id == req.id { fail store.refused("the root of a mindmap stays: remove the item") }
+            let under = branch(m.nodes, req.id)
+            if under.len() == 0 { fail no_part("node", req.id) }
+            m.nodes = [n.clone() for n in m.nodes if !under.contains(n.id)]
+            i.mindmap = .Some(m)
+        } else if i.calendar is .Some(old) {
+            let c = old.clone()
+            c.events = [e.clone() for e in c.events if e.id != req.id]
+            if c.events.len() == old.events.len() { fail no_part("event", req.id) }
+            i.calendar = .Some(c)
+        } else { fail store.refused("item `${req.item_sid}` has no parts") }
+        save_part(i)?
+    }
+}
+
+/// What was brought back comes after what is new.
+priv fn new_first(all: std.Vec<str>, restored: std.Vec<str>) -> std.Vec<str> {
+    let out = [s.clone() for s in all if !restored.contains(s)]
+    for s in all { if restored.contains(s) { out.push(s.clone()) } }
+    out
+}
+
+/// The list with `x` in place `n`.
+priv fn with_at<T: std.Clone + std.Storable>(xs: std.Vec<T>, n: u64, x: T) -> std.Vec<T> {
+    let out: std.Vec<T> = []
+    for i in 0..xs.len() { if i == n { out.push(x.clone()) }; out.push(xs[i].clone()) }
+    if n >= xs.len() { out.push(x.clone()) }
+    out
+}
+
+/// The ids of a node and of all under it. A parent stands before its children, so once through is enough.
+priv fn branch(nodes: std.Vec<MindmapNode>, id: str) -> std.Vec<str> {
+    let out: std.Vec<str> = []
+    for n in nodes { if n.id == id || out.contains(n.parent) { out.push(n.id.clone()) } }
+    out
+}
+
+/// Adds, changes or moves a node; what is under it moves along.
+priv fn put_node(nodes: std.Vec<MindmapNode>, node: MindmapNode, index: std.Option<u32>) -> std.Vec<MindmapNode> fails { rpcbin.Fault } {
+    let x = node.clone()
+    let root = nodes[0].id.clone()
+    if x.id == root {
+        if x.parent != "" { fail store.refused("the root of a mindmap has no parent") }
+        let out = nodes.clone()
+        out[0] = x
+        return out
+    }
+    if x.parent == "" { x.parent = root }
+    let was = nodes.find_index { n => n.id == x.id } ?? nodes.len()
+    if x.id != "" && was == nodes.len() { fail no_part("node", x.id) }
+    if x.id != "" && index is .None && nodes[was].parent == x.parent {
+        let out = nodes.clone()
+        out[was] = x
+        return out
+    }
+    let moves = if x.id == "" { [] } else { branch(nodes, x.id) }
+    if moves.contains(x.parent) { fail store.refused("a node cannot be under itself") }
+    let rest = [n.clone() for n in nodes if !moves.contains(n.id)]
+    let up = rest.find_index { n => n.id == x.parent } ?? rest.len()
+    if up == rest.len() { fail no_part("node", x.parent) }
+    let siblings: std.Vec<u64> = []
+    for i in 0..rest.len() { if rest[i].parent == x.parent { siblings.push(i) } }
+    let n = at(index, siblings.len())
+    // Before the sibling that has this place now, and always behind the parent.
+    let to = if n < siblings.len() { siblings[n] } else { rest.len() }
+    let out = rest.slice(0, to)
+    out.push(x.clone())
+    for m in nodes { if m.id != x.id && moves.contains(m.id) { out.push(m.clone()) } }
+    for i in to..rest.len() { out.push(rest[i].clone()) }
+    out
+}
+
+/// Makes the board what the document says. A row that is still there keeps its sid, and with it what was said on it.
+pub fn go_back(board: whiteboard.board.Board, d: whiteboard.Document) -> u64 needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let s = Step.begin(board)?
+    let sid = board.sid ?? ""
+    let (items, connectors): (std.Set<str>, std.Set<str>) = (std.Set.new(), std.Set.new())
+    for i in d.items { let _ = items.insert((i.sid ?? "").clone()) }
+    for c in d.connectors { let _ = connectors.insert((c.sid ?? "").clone()) }
+    let old_items = [(i.sid ?? "").clone() for i in items_on(sid)? if !items.contains(i.sid ?? "")]
+    let old_connectors = [(c.sid ?? "").clone() for c in connectors_on(sid)? if !connectors.contains(c.sid ?? "")]
+    // Rows are never taken out of the store while the board is there, so each row of a version still is.
+    for i in d.items { let x = i.clone(); x.frame_sid = ""; x.removed_at = .None; let _ = s.put_item(x)? }
+    for i in d.items { if i.frame_sid != "" { let x = i.clone(); x.removed_at = .None; let _ = s.put_item(x)? } }
+    for c in d.connectors { let x = c.clone(); x.removed_at = .None; let _ = s.put_connector(x)? }
+    s.remove(old_items, old_connectors)?
+    Step.finish(move s, "")?
+}

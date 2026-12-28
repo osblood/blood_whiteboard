@@ -1,0 +1,158 @@
+/// The whiteboard as a service: its wiring, and its server. The standard commands, such as `--start` and
+/// `--status`, are in the library `command_line`.
+namespace whiteboard
+
+pub const NAME: str = "blood_whiteboard"
+pub const VERSION: str = "0.1.0"
+priv const ABOUT: str = "Whiteboards to work on together: items, connectors, comments, votes and versions, written in Blood"
+
+priv const OWN: str = "
+  --server NAME FILE   run the server here under another name, with another database: for tests
+"
+
+/// `COMMIT` is in `stamp.blood`, which `make` writes.
+priv fn about(carried: rpcbin.Carried) -> command_line.About { command_line.About { name: NAME, version: VERSION, line: ABOUT, commit: COMMIT, own: OWN, carried: carried.clone() } }
+
+/// Which methods are ours, and not made for a stored type.
+pub fn own_methods(service: str, all: Vec<rpcbin.Method>) -> Vec<bool> {
+    let own: Set<str> = Set.new()
+    for list in [
+        whiteboard.board.BoardApi.Rpc.methods(service), whiteboard.canvas.CanvasApi.Rpc.methods(service), whiteboard.session.SessionApi.Rpc.methods(service),
+        whiteboard.share.ShareApi.Rpc.methods(service), whiteboard.system.SystemApi.Rpc.methods(service), whiteboard.talk.TalkApi.Rpc.methods(service), whiteboard.users.UsersApi.Rpc.methods(service),
+    ] { for m in list { let _ = own.insert(m.full.clone()) } }
+    [own.contains(m.full) for m in all]
+}
+
+/// `domain/method`.
+priv fn short_name(m: rpcbin.Method) -> str { let p = m.full.split("/"); "${p[p.len() - 2]}/${p[p.len() - 1]}" }
+/// These write nothing, but for the user of a first caller: a pointer that moves is no transaction.
+priv fn only_in_memory(name: str) -> bool { name.starts_with("session/presence_") || name.starts_with("session/timer_") }
+
+/// What runs for each call. A call that writes is one transaction: all of it, or nothing. What is new is told after it.
+pub layer App(methods: Vec<rpcbin.Method>, own: Vec<bool>): rpcbin.Handler needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, rpcbin.Live } {
+    fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
+        let m = methods[index].clone()
+        let name = short_name(m)
+        let start = std.sys.Clock.now()
+        try {
+            may_call(m, own[index], who)?
+            let out = called(index, who, params, !m.reads && !only_in_memory(name))?
+            Desk.count(name, std.sys.Clock.now() - start, false)
+            out
+        } catch {
+            rpcbin.Fault { status, code, text, data } => { Desk.count(name, std.sys.Clock.now() - start, true); fail rpcbin.Fault { status, code, text, data } },
+            rpcbin.Malformed { what } => { Desk.count(name, std.sys.Clock.now() - start, true); fail rpcbin.Malformed { what } },
+        }
+    }
+    fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } {
+        may_call(methods[index], own[index], who)?
+        provide { Telling.New, rpcbin.Caller.Is(who) } { provide { AllDomains } { rpc_follow(index, who, query)? } }
+    }
+}
+
+priv fn called(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>, writes: bool) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, rpcbin.Live } fails { rpcbin.Fault, rpcbin.Malformed } {
+    provide { Telling.New } {
+        let out = if writes { written(index, who, params)? } else { answer(index, who, params)? }
+        for n in Telling.told() { rpcbin.Live.publish(n.board, n.name, n.json) }
+        out
+    }
+}
+priv fn written(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, Telling } fails { rpcbin.Fault, rpcbin.Malformed } {
+    try {
+        sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { answer(index, who, params)? } }?
+    } catch {
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+        rpcbin.Malformed { what } => fail rpcbin.Malformed { what },
+        e => fail store.broken(e),
+    }
+}
+
+/// Every domain with the layer that does its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
+pub bundle AllDomains = {
+    whiteboard.board.BoardRows.Stored, whiteboard.canvas.CanvasRows.Stored, whiteboard.session.SessionRows.Stored, whiteboard.share.ShareRows.Stored, whiteboard.talk.TalkRows.Stored, whiteboard.users.UsersRows.Stored,
+    whiteboard.board.BoardApi.Live, whiteboard.canvas.CanvasApi.Live, whiteboard.session.SessionApi.Live, whiteboard.share.ShareApi.Live, whiteboard.system.SystemApi.Live, whiteboard.talk.TalkApi.Live, whiteboard.users.UsersApi.Live,
+}
+priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, Telling } fails { rpcbin.Fault, rpcbin.Malformed } {
+    provide { rpcbin.Caller.Is(who) } { provide { AllDomains } { rpc_dispatch(index, who, params)? } }
+}
+
+/// Opens what is stored. The index of a domain is made again when the schema has other `@index` fields.
+pub fn open_all() needs { sql.Db, store.Place, std.sys.Clock, std.sys.Stdio } fails { rpcbin.Fault } {
+    whiteboard.board.open_rows()?
+    whiteboard.canvas.open_rows()?
+    whiteboard.session.open_rows()?
+    whiteboard.share.open_rows()?
+    whiteboard.talk.open_rows()?
+    whiteboard.users.open_rows()?
+}
+
+/// `bus` as a param: a layer may not hold a local.
+priv fn serve_with(server: rpcbin.Server, bus: rpcbin.Bus, own: Vec<bool>, start: u64, watch: std.sys.SignalWatcher) -> u8
+    needs { sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    provide { rpcbin.Live.On(bus.state, bus.due), Desk.New(start) } { provide { App(server.methods, own) } { rpcbin.serve_until_told(server, bus, watch) } }
+}
+priv fn serve(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
+    needs { sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    let bus = rpcbin.Bus.new()
+    let code = serve_with(server, bus, own_methods(server.service, server.methods), now(), watch)
+    rpcbin.Bus.close(move bus)
+    code
+}
+
+/// The server, with the task that brings its rows to the disk.
+priv fn run(server: rpcbin.Server) -> u8
+    needs { sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    fails { std.sys.IoError }
+{
+    let watch = rpcbin.stop_signals()?
+    let code: u8 = scope {
+        let disk = fork { store.keep_on_disk() }
+        let code = serve(server, watch)
+        std.tasks.Task.cancel(move disk)
+        code
+    }
+    std.sys.Signals.close(move watch) ?? ()
+    code
+}
+
+/// `--server`: opens the rows and serves until it is told to stop.
+priv fn serve_as(name: str, file: str, about: command_line.About) -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Poll, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    let server = rpcbin.Server { path: rpcbin.socket_of(name), router: rpcbin.router(), service: name.clone(), version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(name), carried: about.carried.clone() }
+    try {
+        provide { sql.sqlite.Open(file, readers: 4), store.Place.Is(NAME, 0) } {
+            store.make_tables()?
+            open_all()?
+            run(server)?
+        }
+    } catch {
+        rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln("$file: $text"); 1 },
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("$name: $kind"); 1 },
+        e => { std.sys.Stdio.eprintln("$file: $e"); 1 },
+    }
+}
+
+/// The usual database. Its folder is made when it is not there.
+priv fn usual_file() -> str needs { std.sys.Env, std.sys.Fs } {
+    let folder = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$NAME"
+    std.sys.Fs.make_dir_all(folder) ?? ()
+    "$folder/$NAME.sqlite"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        // All of services/blood_whiteboard is in this program: see gen/carried.blood.
+        let about = about(provide { Inside } { carried() })
+        // First the standard commands: none of them makes a file.
+        if command_line.standard(about, args) is .Some(code) { return code }
+        if args[0] != "--server" || args.len() == 2 || args.len() > 3 { return command_line.wrong_command(NAME) }
+        provide { Allocator } { keep_little() }
+        provide { std.sys.Signals.Live } {
+            if args.len() == 3 { serve_as(args[1], args[2], about) } else { serve_as(NAME, usual_file(), about) }
+        }
+    }
+}

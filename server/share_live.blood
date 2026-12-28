@@ -1,0 +1,113 @@
+/// What the domain `share` does: members of a board, and links that make someone a member.
+namespace whiteboard.share
+
+priv const PASSWORD_MOST: u64 = 128
+// Argon2id with what OWASP asks for at least: 19 MiB, 2 rounds, 1 lane.
+priv const KIB: u32 = 19456
+priv const ROUNDS: u32 = 2
+
+pub fn members_of(board_sid: str) -> std.Vec<Member> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    store.having<Member>([store.word_cell("board_sid", board_sid)])?
+}
+pub fn member_of(board_sid: str, user_sid: str) -> std.Option<Member> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    for m in store.having<Member>([store.word_cell("board_sid", board_sid), store.word_cell("user_sid", user_sid)])? { return .Some(m.clone()) }
+    .None
+}
+/// The boards a user is a member of.
+pub fn boards_of(user_sid: str) -> std.Vec<str> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    [m.board_sid.clone() for m in store.having<Member>([store.word_cell("user_sid", user_sid)])?]
+}
+pub fn links_of(board_sid: str) -> std.Vec<Link> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    store.having<Link>([store.word_cell("board_sid", board_sid)])?
+}
+
+priv fn random(n: u64) -> std.Vec<u8> needs { std.sys.Random } fails { rpcbin.Fault } {
+    std.sys.Random.bytes(n) catch { _ => fail rpcbin.Fault { status: 1, code: -32603, text: "this machine gives no random numbers" } }
+}
+priv fn hash(password: str, salt: str) -> str fails { rpcbin.Fault } {
+    rpcbin.hex(std.crypto.argon2id(std.bytes.of_str(password), std.bytes.of_str(salt), KIB, ROUNDS, 1, 32) catch { _ => fail store.refused("password: it cannot be used") })
+}
+/// `<salt>.<hash>`, both hex.
+priv fn protect(password: str) -> str needs { std.sys.Random } fails { rpcbin.Fault } {
+    let salt = rpcbin.hex(random(16)?)
+    "$salt.${hash(password, salt)?}"
+}
+priv fn fits(password: str, stored: str) -> bool fails { rpcbin.Fault } {
+    let parts = stored.split(".")
+    if parts.len() != 2 { return false }
+    // The same time for every wrong password.
+    let (a, b) = (hash(password, parts[0])?, parts[1].clone())
+    if a.len() != b.len() { return false }
+    let diff: u8 = 0
+    for i in 0..a.len() { diff = diff | (a.byte(i) ^ b.byte(i)) }
+    diff == 0
+}
+priv fn shown(l: Link) -> LinkInfo {
+    LinkInfo { sid: (l.sid ?? "").clone(), board_sid: l.board_sid.clone(), token: l.token.clone(), role: l.role, has_password: l.password_hash != "", expires: l.expires }
+}
+priv fn set_role(board_sid: str, user_sid: str, role: Role) -> Member needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    let m = member_of(board_sid, user_sid)? ?? Member { board_sid: board_sid.clone(), user_sid: user_sid.clone(), role }
+    m.role = role
+    store.put(m)?
+}
+priv fn above(a: Role, b: Role) -> bool { a == Role.Editor || (a == Role.Commenter && b == Role.Viewer) }
+
+pub layer ShareApi.Live: ShareApi needs { whiteboard.Work } {
+    fn members(board_sid: str) -> std.Vec<Member> fails { rpcbin.Fault } {
+        let _ = whiteboard.any_board(board_sid, .Viewer)?
+        members_of(board_sid)?
+    }
+    fn member_put(req: MemberPut) -> Member fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let _ = whiteboard.need_board(req.board_sid, .Editor)?
+        set_role(req.board_sid, req.user_sid, req.role)?
+    }
+    fn member_remove(req: MemberRemove) -> bool fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        if member_of(req.board_sid, req.user_sid)? is .Some(m) { store.delete<Member>(m.sid ?? "")? } else { false }
+    }
+    fn links(board_sid: str) -> std.Vec<LinkInfo> fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let _ = whiteboard.any_board(board_sid, .Editor)?
+        let all = [shown(l) for l in links_of(board_sid)?]
+        all.reverse()
+        all
+    }
+    fn link_make(req: LinkMake) -> LinkInfo fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let _ = whiteboard.need_board(req.board_sid, .Editor)?
+        let password = std.text.trim(req.password).clone()
+        let letters: u64 = 0
+        for _ in password.chars() { letters += 1 }
+        if letters > PASSWORD_MOST { fail store.refused("password: at most $PASSWORD_MOST characters") }
+        if req.expires is .Some(t) && whiteboard.is_past(t) { fail store.refused("expires: must be in the future") }
+        shown(store.put(Link {
+            board_sid: req.board_sid.clone(), token: "s-${rpcbin.hex(random(16)?)}", role: req.role,
+            password_hash: if password == "" { "" } else { protect(password)? }, expires: req.expires,
+        })?)
+    }
+    fn link_remove(link_sid: str) -> bool fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        store.delete<Link>(link_sid)?
+    }
+    fn link_open(req: LinkOpen) -> str fails { rpcbin.Fault } {
+        let who = rpcbin.Caller.who()
+        // All callers without an identity are one user: to let in one would let in all.
+        if !who.box && (who.user_key ?? "") == "" && (who.router_key ?? "") == "" { fail whiteboard.forbidden("sign in first: a link makes a known person a member") }
+        let all = store.having<Link>([store.word_cell("token", req.token)])?
+        if all.len() == 0 { fail whiteboard.missing("link") }
+        let l = all[0].clone()
+        if l.expires is .Some(t) && whiteboard.is_past(t) { fail whiteboard.missing("link") }
+        if l.password_hash != "" {
+            if req.password == "" { fail whiteboard.refused_for("password_required", "this link needs a password") }
+            if !fits(std.text.trim(req.password), l.password_hash)? { fail whiteboard.refused_for("password_incorrect", "the password is not right") }
+        }
+        if !whiteboard.is_admin() {
+            let me = whiteboard.users.my_sid()?
+            let was = member_of(l.board_sid, me)?
+            // A link never takes rights away.
+            if !(was is .Some(m) && !above(l.role, m.role)) { let _ = set_role(l.board_sid, me, l.role)? }
+        }
+        l.board_sid.clone()
+    }
+}

@@ -1,0 +1,174 @@
+/// What the domain `board` does: workspaces, and the boards in them.
+namespace whiteboard.board
+
+priv const FIRST: str = "My workspace"
+
+priv fn tell(b: Board) needs { whiteboard.Telling } { whiteboard.Telling.tell(b.sid ?? "", "board", "{}") }
+priv fn newest_first(mut all: std.Vec<Board>) {
+    all.sort_by { a, b => (std.num.parse_u64(b.updated_at ?? "0") ?? 0).cmp(std.num.parse_u64(a.updated_at ?? "0") ?? 0) }
+}
+pub fn boards_in(workspace_sid: str) -> std.Vec<Board> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Board>([store.word_cell("workspace_sid", workspace_sid)])? }
+
+priv fn workspace_named(name: str, not: str) -> bool needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    for w in store.having<Workspace>([store.word_cell("name", name)])? { if (w.sid ?? "") != not { return true } }
+    false
+}
+priv fn board_named(workspace_sid: str, name: str, not: str) -> bool needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    for b in store.having<Board>([store.word_cell("workspace_sid", workspace_sid), store.word_cell("name", name)])? { if (b.sid ?? "") != not && b.trashed_at is .None { return true } }
+    false
+}
+/// The name, or the first of `name 2`, `name 3` … that is free.
+priv fn free_name(workspace_sid: str, name: str) -> str needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    if !board_named(workspace_sid, name, "")? { return name.clone() }
+    let n: u64 = 2
+    while board_named(workspace_sid, "$name $n", "")? { n += 1 }
+    "$name $n"
+}
+priv fn workspace(sid: str) -> Workspace needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    if store.find<Workspace>(sid)? is .Some(w) { w.clone() } else { fail whiteboard.missing("workspace `$sid`") }
+}
+/// The one that was asked for, or the default one.
+priv fn target(sid: str) -> str needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    if sid != "" { return (workspace(sid)?.sid ?? "").clone() }
+    let all = store.sids<Workspace>()?
+    if all.len() > 0 { return all[0].clone() }
+    store.set(Workspace { name: FIRST })?
+}
+
+/// Every row of a board goes, for good; what points at another row before that other one.
+priv fn wipe(sid: str) needs { whiteboard.Work } fails { rpcbin.Fault } {
+    for x in whiteboard.talk.comments_on(sid)? { let _ = store.delete<whiteboard.talk.Comment>(x.sid ?? "")? }
+    for x in whiteboard.talk.reactions_on(sid)? { let _ = store.delete<whiteboard.talk.Reaction>(x.sid ?? "")? }
+    for x in whiteboard.talk.votes_on(sid)? { let _ = store.delete<whiteboard.talk.Vote>(x.sid ?? "")? }
+    for x in whiteboard.share.links_of(sid)? { let _ = store.delete<whiteboard.share.Link>(x.sid ?? "")? }
+    for x in whiteboard.share.members_of(sid)? { let _ = store.delete<whiteboard.share.Member>(x.sid ?? "")? }
+    for x in whiteboard.session.versions_of(sid)? { let _ = store.delete<whiteboard.session.Version>(x.sid ?? "")? }
+    for x in whiteboard.canvas.all_connectors(sid)? { let _ = store.delete<whiteboard.canvas.Connector>(x.sid ?? "")? }
+    for x in whiteboard.canvas.all_items(sid)? { let _ = store.delete<whiteboard.canvas.Item>(x.sid ?? "")? }
+    let _ = store.delete<Board>(sid)?
+    whiteboard.Desk.forget(sid)
+}
+
+/// The boards the caller may see, also those in the trash.
+priv fn visible() -> std.Vec<Board> needs { whiteboard.Work } fails { rpcbin.Fault } {
+    if whiteboard.is_admin() { return store.all<Board>()? }
+    let out: std.Vec<Board> = []
+    if whiteboard.users.known()? is .Some(me) {
+        for sid in whiteboard.share.boards_of(me.sid ?? "")? { if store.find<Board>(sid)? is .Some(b) { out.push(b.clone()) } }
+    }
+    out
+}
+priv fn make(workspace_sid: str, name: str, description: str, d: std.Option<whiteboard.Document>, made_from: str, is_template: bool) -> Board needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let b = store.put(Board {
+        workspace_sid: workspace_sid.clone(), name: free_name(workspace_sid, name)?, description: description.clone(),
+        background: if d is .Some(x) { x.background.clone() } else { Background {} }, is_template, made_from: made_from.clone(), author: whiteboard.users.my_sid()?,
+    })?
+    if d is .Some(x) { let _ = x.put_on(b)? }
+    store.get<Board>(b.sid ?? "")?
+}
+
+pub layer BoardApi.Live: BoardApi needs { whiteboard.Work } {
+    fn workspaces() -> std.Vec<Workspace> fails { rpcbin.Fault } {
+        let all = store.all<Workspace>()?
+        if !whiteboard.is_admin() {
+            let mine = [b.workspace_sid.clone() for b in visible()?]
+            all = [w.clone() for w in all if mine.contains(w.sid ?? "")]
+        }
+        all.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+        all
+    }
+    fn workspace_make(req: WorkspaceMake) -> Workspace fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let name = std.text.trim(req.name).clone()
+        if workspace_named(name, "")? { fail whiteboard.refused_for("name_taken", "a workspace named \"$name\" is already there") }
+        store.put(Workspace { name, description: req.description.clone() })?
+    }
+    fn workspace_edit(req: WorkspaceEdit) -> Workspace fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let w = workspace(req.sid)?
+        if req.name is .Some(v) {
+            w.name = std.text.trim(v).clone()
+            if workspace_named(w.name, req.sid)? { fail whiteboard.refused_for("name_taken", "a workspace named \"${w.name}\" is already there") }
+        }
+        if req.description is .Some(v) { w.description = v.clone() }
+        store.put(w)?
+    }
+    fn workspace_remove(workspace_sid: str) -> u32 fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let _ = workspace(workspace_sid)?
+        let all = boards_in(workspace_sid)?
+        for b in all { wipe(b.sid ?? "")? }
+        let _ = store.delete<Workspace>(workspace_sid)?
+        all.len().to_u32()
+    }
+    fn boards(workspace_sid: str) -> std.Vec<Board> fails { rpcbin.Fault } {
+        let all = [b.clone() for b in visible()? if b.trashed_at is .None && (workspace_sid == "" || b.workspace_sid == workspace_sid)]
+        newest_first(mut all)
+        all
+    }
+    fn board_open(board_sid: str) -> Board fails { rpcbin.Fault } { whiteboard.need_board(board_sid, .Viewer)? }
+    fn board_make(req: BoardMake) -> Board fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let to = target(req.workspace_sid)?
+        let name = std.text.trim(req.name).clone()
+        if req.from_sid == "" { return make(to, if name == "" { "Untitled Board" } else { name }, req.description, .None, "", req.is_template)? }
+        let old = whiteboard.need_board(req.from_sid, .Viewer)?
+        let title = if name != "" { name } else if old.is_template { old.name.clone() } else { "${old.name} copy" }
+        make(to, title, if req.description == "" { old.description } else { req.description }, .Some(whiteboard.document_of(old)?), req.from_sid, req.is_template)?
+    }
+    fn board_edit(req: BoardEdit) -> Board fails { rpcbin.Fault } {
+        let b = whiteboard.need_board(req.sid, .Editor)?
+        if req.workspace_sid is .Some(_) || req.is_template is .Some(_) { whiteboard.need_admin()? }
+        if req.name is .Some(v) { b.name = std.text.trim(v).clone() }
+        if req.description is .Some(v) { b.description = v.clone() }
+        if req.background is .Some(v) { b.background = v.clone() }
+        if req.is_template is .Some(v) { b.is_template = v }
+        if req.workspace_sid is .Some(v) { b.workspace_sid = (workspace(v)?.sid ?? "").clone() }
+        if (req.name is .Some(_) || req.workspace_sid is .Some(_)) && board_named(b.workspace_sid, b.name, req.sid)? { fail whiteboard.refused_for("name_taken", "a board named \"${b.name}\" is already in this workspace") }
+        tell(b)
+        store.put(b)?
+    }
+    fn board_star(board_sid: str) -> bool fails { rpcbin.Fault } {
+        let b = whiteboard.need_board(board_sid, .Viewer)?
+        let me = whiteboard.users.my_sid()?
+        let on = !b.starred_by.contains(me)
+        if on { b.starred_by.push(me) } else { b.starred_by = [s.clone() for s in b.starred_by if s != me] }
+        let _ = store.set(b)?
+        on
+    }
+    fn trash() -> std.Vec<Board> fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let all = [b.clone() for b in store.all<Board>()? if b.trashed_at is .Some(_)]
+        all.sort_by { a, b => (b.trashed_at ?? rpcbin.Time { secs: 0 }).secs.cmp((a.trashed_at ?? rpcbin.Time { secs: 0 }).secs) }
+        all
+    }
+    fn board_trash(board_sid: str) -> Board fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let b = whiteboard.need_board(board_sid, .Editor)?
+        b.trashed_at = .Some(whiteboard.time_now())
+        tell(b)
+        store.put(b)?
+    }
+    fn board_restore(board_sid: str) -> Board fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let b = whiteboard.any_board(board_sid, .Editor)?
+        if b.trashed_at is .None { return b }
+        b.name = free_name(b.workspace_sid, b.name)?
+        b.trashed_at = .None
+        tell(b)
+        store.put(b)?
+    }
+    fn board_purge(board_sid: str) -> bool fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        if whiteboard.any_board(board_sid, .Editor)?.trashed_at is .None { fail store.refused("put the board in the trash first") }
+        wipe(board_sid)?
+        true
+    }
+    fn board_export(board_sid: str) -> str fails { rpcbin.Fault } { std.json.encode(whiteboard.document_of(whiteboard.need_board(board_sid, .Viewer)?)?) }
+    fn board_import(req: BoardImport) -> Board fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let d = whiteboard.read_document(req.document)?
+        let name = std.text.trim(if store.is_blank(req.name) { d.name } else { req.name }).clone()
+        make(target(req.workspace_sid)?, if name == "" { "Imported board" } else { name }, d.description, .Some(d.clone()), "", false)?
+    }
+}

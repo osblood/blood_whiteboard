@@ -1,0 +1,21 @@
+/// What the domain `system` does.
+namespace whiteboard.system
+
+pub layer SystemApi.Live: SystemApi needs { whiteboard.Work } {
+    fn ping() -> bool fails { rpcbin.Fault } { true }
+    fn health() -> Health fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let boards = [b.clone() for b in store.all<whiteboard.board.Board>()? if b.trashed_at is .None]
+        let items: u64 = 0
+        for b in boards { items += whiteboard.canvas.items_on(b.sid ?? "")?.len() }
+        Health {
+            version: whiteboard.VERSION, uptime: whiteboard.now() - whiteboard.Desk.started(),
+            workspaces: store.sids<whiteboard.board.Workspace>()?.len(), boards: boards.len(), items,
+            users: store.sids<whiteboard.users.User>()?.len(),
+        }
+    }
+    fn metrics() -> std.Vec<MethodCalls> fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        whiteboard.Desk.counts()
+    }
+}
