@@ -1,6 +1,6 @@
 # Integration test
 
-`target/blood_whiteboard` as a real service under hero_proc. `target/work`, a client in Blood, asks hero_router for a
+`target/hboard_server` as a real service under hero_proc. `target/work`, a client in Blood, asks hero_router for a
 session and then calls the socket of the service.
 
 ```bash

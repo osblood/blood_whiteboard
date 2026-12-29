@@ -44,6 +44,6 @@ dioxuswidgets = []
 dependencies = []
 
 [[services.binaries]]
-name = "blood_whiteboard"
+name = "hboard_server"
 server_args = ["--server"]
 description = "The server (--server) and the standard commands."

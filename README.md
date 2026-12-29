@@ -6,7 +6,8 @@ of its own that is shorter and says more. It speaks binary RPC only.
 ```bash
 make                  # shows all it can do
 make check            # what must be good before a push
-make run              # builds it, installs it as blood_whiteboard, and starts it under hero_proc
+make install          # builds the window and the server, and puts them in ~/hero/bin: hboard and hboard_server
+make run              # the same, and starts the server under hero_proc, as hboard_server
 make build tools test-integration   # a real server, 16 people at once, and a kill -9
 ```
 

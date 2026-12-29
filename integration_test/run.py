@@ -7,7 +7,7 @@ NAME = "test_blood_whiteboard"
 DATA = VAR / NAME
 FILE = DATA / "integration.sqlite"
 SOCKET = VAR / "sockets/local" / NAME / "rpc_bin.sock"
-SERVER = f"{REPO}/target/blood_whiteboard --server {NAME} {FILE}"
+SERVER = f"{REPO}/target/hboard_server --server {NAME} {FILE}"
 
 
 def proc(*args):
