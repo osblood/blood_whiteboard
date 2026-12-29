@@ -50,6 +50,7 @@ pub fn main() -> u8 {
         s.home = std.sys.Env.var("HOME") ?? "."
         let first: ui.Cmds<Msg> = ui.Cmds.new()
         step(mut s, .Reload, mut first)
+        let _ = provide { trackpad.Native } { trackpad.listen() }
         ui_debug.run("Whiteboard", 1280.0, 820.0, move s, { s, mut v => draw(s, mut v) }, { mut s, move msg, move cmds => step(mut s, msg, mut cmds); move cmds })
     }
 }
@@ -58,6 +59,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let t = s.theme
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(hero.ink(t.background)) }) }) { mut v =>
         if s.offline != "" { away_(s, mut v) } else if s.page == .Board { board(s, mut v) } else { home(s, mut v) }
+        if s.settings && s.offline == "" { settings(s, mut v) }
         if s.offline == "" && s.slide is .None { hero.toast_region(mut v, "notices", s.notices.view_of(), t) { key => .Dismiss { key: key.clone() } } }
     }
 }

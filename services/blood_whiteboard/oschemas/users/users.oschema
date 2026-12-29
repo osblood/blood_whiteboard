@@ -15,11 +15,29 @@ MeEdit = {
   avatar?: str
 }
 
+# Preferences [rootobject]
+# How the window works for one user. Nobody else sees them.
+Preferences = {
+  user_sid:        str @ref(User) @index # one for each user; set by the server
+  scroll_reversed: bool                  # the board goes against the fingers
+  scroll_zooms:    bool                  # scrolling zooms; without it one zooms with a pinch or with the command key
+  dark:            bool
+}
+
+# ?=keep
+PreferencesEdit = {
+  scroll_reversed?: bool
+  scroll_zooms?:    bool
+  dark?:            bool
+}
+
 service UsersService {
   version:     "0.1.0"
   description: "Who is who on the boards."
 
   me() -> User
   me_edit(req: MeEdit) -> User
+  preferences() -> Preferences @readonly # of the caller; the defaults until the first edit
+  preferences_edit(req: PreferencesEdit) -> Preferences
   people(board_sid: str) -> [User] @readonly # who made something on it, is a member, or is there now
 }

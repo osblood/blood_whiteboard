@@ -1,0 +1,11 @@
+/// The window of Blood 0.0.25 hears no pinch: AppKit tells it as an event of its own kind, and that is dropped.
+/// After `listen`, such an event comes as a wheel with ⌘ held, which is how a window hears that one zooms.
+/// Take this away when `ui.InputKind` has a pinch.
+namespace trackpad
+
+pub shareable extern service Native {
+    fn listen() -> u64 = "blood_trackpad_listen"
+}
+
+/// Once, before the window opens. False: this system has no such trackpad, and nothing changed.
+pub fn listen() -> bool needs { Native } { Native.listen() == 1 }

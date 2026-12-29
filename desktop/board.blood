@@ -7,13 +7,15 @@ pub fn board(s: State, mut v: ui.View<Msg>) {
     v.stack("board", ui.Box { h: .Fill }) { mut v =>
         surface(s, c, room, mut v)
         if s.slide is .Some(n) { presenting(s, n, mut v); return }
-        if s.writing is .Some(w) { typing(s, c, w, mut v) }
+        if s.writing is .Some(w) && !w.large { typing(s, c, room, w, mut v) }
         top(s, room, mut v)
         tools(s, room, mut v)
-        if s.sel.len() + s.sel_lines.len() > 0 && s.writing is .None && s.grip is .None { about_selected(s, c, room, mut v) }
+        if s.sel.len() + s.sel_lines.len() > 0 && s.writing is .None && s.grip is .None { about_selected(s, c, room, mut v); mind_help(s, c, room, mut v) }
         corner(s, c, room, mut v)
         if s.panel != .None { side(s, room, mut v) }
         if s.menu is .Some((x, y)) { menu(s, x, y, room, mut v) }
+        // Over all bars.
+        if s.writing is .Some(w) && w.large { large(s, room, w, mut v) }
     }
 }
 
@@ -125,9 +127,9 @@ priv fn over(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
         let turn = if s.one() is .Some(n) { s.items[n].place.rotation } else { 0.0 }
         let m = a.middle()
         let quad = [c.to_window(turned(handle(a, n * 2, 0.0), m, turn)) for n in 0..4u64]
-        v.canvas_static("frame", room) { mut g => for n in 0..4u64 { g.line(quad[n], quad[(n + 1) % 4], ui.canvas.StrokeStyle { width: 1.5, ink: accent }) } }
+        v.canvas_static("frame", room) { mut g => for n in 0..4u64 { g.line(quad[n], quad[(n + 1) % 4], ui.canvas.StrokeStyle { width: 1.5, ink: accent.scale_alpha(if s.node() is .None { 1.0 } else { 0.35 }) }) } }
         let locked = s.items.any() { i => i.locked && s.sel.contains(sid_of(i.sid)) }
-        if !locked && s.grip is .None && s.writing is .None {
+        if !locked && s.node() is .None && s.grip is .None && s.writing is .None {
             v.stack("handles", all_of()) { mut v =>
                 let small = std.f64.min(a.w, a.h) * c.zoom < 40.0
                 for n in 0..8u64 { if small && n % 2 == 1 { continue }; let p = c.to_window(turned(handle(a, n, 0.0), m, turn)); edged(mut v, ui.Rect { x: p.x - 4.5, y: p.y - 4.5, w: 9.0, h: 9.0 }, white, 2.5, accent, 1.5) }
@@ -185,26 +187,6 @@ priv fn new_line(s: State, c: Camera, room: ui.Size, a: whiteboard.canvas.Connec
     let l = whiteboard.canvas.Connector { board_sid: "", r#from: a.clone(), to: b.clone() }
     let r = s.line_route(l)
     v.canvas_static("new", room) { mut g => stroke(mut g, c, r, l, hero.ink(s.theme.accent), 0.0) }
-}
-
-/// The field in which something on the board is typed, where it stands.
-priv fn typing(s: State, c: Camera, w: Writing, mut v: ui.View<Msg>) {
-    if w.field == .Name { return }
-    let t = s.theme
-    let r = c.rect(w.at)
-    put(mut v, "writing", r.x, r.y) { mut v =>
-        let paper = hero.ink(t.overlay)
-        if w.field == .Text && s.one() is .Some(n) && s.items[n].kind is .Sticky | .Shape { paper = ink_of(s.items[n].look.fill, paper, 1.0) }
-        let look = v.style(ui.Style { bg: .Some(paper), border: .Some(hero.ink(t.accent)), border_w: 1.5, radius: 10.0, shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.16 })
-        let wide = std.f32.max(200.0, std.f32.min(r.w, 620.0))
-        v.col("place", ui.Box { w: .Fixed(wide), pad: all(5.0), style: look }) { mut v =>
-            if w.field == .Text { hero.text_area(mut v, "area", "Text", w.area, std.f32.max(64.0, std.f32.min(r.h - 10.0, 420.0)), if is_light(paper) { hero.theme.Theme.skin(.Light, .Default) } else { t }, hero.Input { secondary: true }) { move change => .Write { change: move change } } }
-            else { hero.input(mut v, "line", match w.field { .Card => "What has to be done?", .Node => "A thought", .Event => "What happens?", .Label => "Label", _ => "Title" }, w.line, t, hero.Input { secondary: true }) { move text => .WriteLine { text: move text } } }
-        }
-    }
-    if w.field != .Text { v.key(.Enter, ui.Mods {}, .Written) }
-    for i in 0..2u64 { v.key(.Enter, ui.Mods { cmd: i == 0, ctrl: i == 1 }, .Written) }
-    v.key(.Escape, ui.Mods {}, .Written)
 }
 
 // ── over the board ──────────────────────────────────────────────────────────
@@ -301,6 +283,7 @@ priv fn about_selected(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) 
     if kind is .Some(.Mindmap) { buttons.push(("way", .Repeat, "To the right or down", .Do { act: .Direction })) }
     if kind is .Some(.Calendar) { buttons.push(("view", .Calendar, "Month, week or day", .Do { act: .View })) }
     if s.sel.len() > 1 { buttons.push(("left", .ArrowLeft, "Align left", .Do { act: .Left })); buttons.push(("middle", .ArrowUpDown, "Align in the middle", .Do { act: .Middle })); buttons.push(("top", .ArrowUp, "Align at the top", .Do { act: .Top })); buttons.push(("spread", .ArrowLeftRight, "Spread sideways", .Do { act: .SpreadX })); buttons.push(("group", .Layers, "Group", .Do { act: .Group })) }
+    if one is .Some(n) && s.items[n].kind is .Sticky | .Text | .Shape | .Document { buttons.push(("large text", .Maximize2, "Write large, with a preview", .Do { act: .EditLarge })) }
     if one is .Some(_) && s.open_vote() is .Some(_) { buttons.push(("vote", .ThumbsUp, "Vote for this", .Vote)) }
     if one is .Some(_) { buttons.push(("react", .Heart, "React with ${s.emoji}", .React)) }
     if s.sel.len() > 0 { buttons.push(("copy", .Copy, "Duplicate", .Do { act: .Duplicate })) }
@@ -323,14 +306,15 @@ priv const MAP_H: f32 = 124.0
 /// How large the board is shown, and all of it in small.
 priv fn corner(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
     let t = s.theme
-    put(mut v, "zoom", room.w - 294.0, room.h - 56.0) { mut v =>
-        plate(mut v, "bar", .Fixed(282.0), false, t) { mut v =>
+    put(mut v, "zoom", room.w - 330.0, room.h - 56.0) { mut v =>
+        plate(mut v, "bar", .Fixed(318.0), false, t) { mut v =>
             knob(mut v, "grid", .Grid2x2, "Dots, grid, lines or nothing", false, t, .Do { act: .Grid })
             knob(mut v, "map", .Map, "Small map", s.minimap, t, .Do { act: .Minimap })
             knob(mut v, "fit", .Maximize, "Show all", false, t, .Do { act: .Fit })
             knob(mut v, "out", .Minus, "Zoom out", false, t, .Do { act: .ZoomOut })
             hero.text(mut v, "now", "${std.f64.floor(c.zoom * 100.0 + 0.5).to_i64()}%", t, hero.Text { size: 12.5, width: .Fixed(44.0), align: .Center })
             knob(mut v, "in", .Plus, "Zoom in", false, t, .Do { act: .ZoomIn })
+            knob(mut v, "settings", .Settings, "Settings", s.settings, t, .Settings { open: true })
             knob(mut v, "help", .CircleHelp, "Keys", s.panel == .Help, t, .Show { panel: .Help })
         }
     }
@@ -470,7 +454,7 @@ priv fn sharing(s: State, mut v: ui.View<Msg>) {
 
 priv fn keys(s: State, mut v: ui.View<Msg>) {
     let t = s.theme
-    v.scroll("list", ui.Box { h: .Fill, gap: 7.0 }) { mut v => for (key, what) in [("V  H", "Select, hand"), ("S  T  R  O", "Note, text, rectangle, ellipse"), ("L", "Connector"), ("P  E", "Pen, eraser"), ("F  M  K  :", "Frame, mindmap, kanban, emoji"), ("Space", "Hold it to move the board"), ("⌘ scroll", "Zoom"), ("+  –  0  1  2", "Zoom, 100%, all, selection"), ("↵", "Edit the text"), ("⌘Z  ⇧⌘Z", "Undo, redo"), ("⌘C  ⌘X  ⌘V  ⌘D", "Copy, cut, paste, duplicate"), ("⌘G  ⇧⌘G", "Group, ungroup"), ("⌘L", "Lock"), ("⌘]  ⌘[", "To the front, to the back"), ("← ↑ → ↓", "Move; with ⇧ ten times as far"), ("Tab  ↵", "In a mindmap: a child, one beside it"), ("⌘ while moving", "Do not snap")] {
+    v.scroll("list", ui.Box { h: .Fill, gap: 7.0 }) { mut v => for (key, what) in [("V  H", "Select, hand"), ("S  T  R  O", "Note, text, rectangle, ellipse"), ("L", "Connector"), ("P  E", "Pen, eraser"), ("F  M  K  :", "Frame, mindmap, kanban, emoji"), ("Space", "Hold it to move the board"), ("Pinch  ⌘ scroll", "Zoom, where the pointer is"), ("+  –  0  1  2", "Zoom, 100%, all, selection"), ("↵", "Edit the text"), ("⌘Z  ⇧⌘Z", "Undo, redo"), ("⌘C  ⌘X  ⌘V  ⌘D", "Copy, cut, paste, duplicate"), ("⌘G  ⇧⌘G", "Group, ungroup"), ("⌘L", "Lock"), ("⌘]  ⌘[", "To the front, to the back"), ("← ↑ → ↓", "Move; with ⇧ ten times as far"), ("Mindmap", ""), ("⇥", "A daughter"), ("↵  ⇧↵", "A peer after it, before it"), ("← ↑ → ↓ ", "Go to another node"), ("Any letter", "Write new words on the node"), ("Space", "Change its words"), ("⇧⇥", "One level out"), ("⌘↑  ⌘↓", "Before or after its peer"), ("⌘.", "Fold and unfold"), ("Text", ""), ("⌘B  ⌘I  ⌘E", "Bold, italic, code"), ("⌘⇧H", "Title"), ("⌘⇧8  ⌘⇧7  ⌘⇧9", "Points, numbers, tasks"), ("⌘K", "Link"), ("⌘⇧↵", "Large, with a preview"), ("⌘↵", "Done"), ("⌘ while moving", "Do not snap")] {
         v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v => hero.text(mut v, "key", key, t, hero.Text { size: 12.5, face: ui.FACE_MEDIUM, width: .Fixed(116.0) }); quiet(mut v, "what", what, t) }
     } }
 }

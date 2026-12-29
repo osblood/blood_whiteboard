@@ -13,7 +13,9 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
     match msg {
         .Reload => refresh(mut s)?
         .Tick { turn } => if turn == s.turn && s.page == .Board { cmds.after(std.time.millis(TICK_MS), .Tick { turn }); listen(mut s)? }
-        .Shade => s.theme = hero.theme.Theme.skin(if s.theme.is_dark() { .Light } else { .Dark }, s.theme.preset)
+        .Shade => prefer(mut s, whiteboard.users.PreferencesEdit { dark: .Some(!s.theme.is_dark()) })?
+        .Settings { open } => s.settings = open
+        .Prefer { edit } => prefer(mut s, edit)?
         .Dismiss { key } => s.notices.retain { n => n.key != key }
         .Shelve { shelf } => { s.shelf = shelf; s.space = ""; refresh(mut s)? }
         .Space { sid } => { s.space = sid.clone(); s.shelf = .Recent; refresh(mut s)? }
@@ -52,9 +54,12 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
         .Pop { pop } => { s.pop = if s.pop == pop { .None } else { pop }; s.menu = .None }
         .Do { act } => { s.menu = .None; if act != .Edit { written(mut s)? }; act_on(mut s, act, mut cmds)? }
         .Paint { pop, color } => { paint_selected(mut s, pop, color)?; s.pop = .None }
-        .Write { change } => if s.writing.take() is .Some(w) { let _ = w.area.apply(change); s.writing = .Some(move w) }
+        .Write { change } => if s.writing.take() is .Some(w) { typed_in(mut w.area, change); s.writing = .Some(move w) }
         .WriteLine { text } => if s.writing.take() is .Some(w) { w.line = text.clone(); s.writing = .Some(move w) }
         .Written => written(mut s)?
+        .Restyle { how } => if s.writing.take() is .Some(w) { restyle(mut w.area, how); s.writing = .Some(move w) }
+        .Large => if s.writing.take() is .Some(w) { w.large = !w.large; s.writing = .Some(move w) }
+        .WrittenThen { act } => { written(mut s)?; act_on(mut s, act, mut cmds)? }
         .Unwritten => s.writing = .None
         .Rename => if s.board is .Some(b) { let name = b.name.clone(); s.writing = .Some(Writing { sid: "", field: .Name, area: hero.TextAreaState.new(""), line: move name, at: Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }
         .Show { panel } => { s.panel = if s.panel == panel { .None } else { panel }; look_at_panel(mut s)? }
@@ -83,9 +88,9 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
         .Slide { by } => step_slide(mut s, by)
     }
     // The tick that hears from the others comes while one types: it leaves the focus where it is.
-    if s.page != .Board || msg is .Tick | .Dismiss { .. } { return }
+    if s.page != .Board || s.settings || msg is .Tick | .Dismiss { .. } { return }
     let to = board_id()
-    if s.writing is .Some(w) { to = if w.field == .Text { area_id() } else if w.field == .Name { name_id() } else { line_id() } }
+    if s.writing is .Some(w) { to = if w.field == .Text { if w.large { large_id() } else { area_id() } } else if w.field == .Name { name_id() } else { line_id() } }
     else if msg is .Say { .. } | .Said || (s.panel == .Comments && (msg is .Show { .. } || s.say_at is .Some(_))) { to = say_id() }
     cmds.focus(to)
 }
@@ -109,8 +114,14 @@ pub fn notify(mut s: State, title: str, detail: str, color: hero.core.Color, mut
 /// The most boards of which the page reads what is on them: each is a call.
 priv const PICTURES: u64 = 24
 
+priv fn prefer(mut s: State, edit: whiteboard.users.PreferencesEdit) needs { whiteboard.users.UsersApi } fails { rpcbin.Fault } { liked(mut s, whiteboard.users.UsersApi.preferences_edit(edit)?) }
+priv fn liked(mut s: State, move p: whiteboard.users.Preferences) {
+    if p.dark != s.theme.is_dark() { s.theme = hero.theme.Theme.skin(if p.dark { .Dark } else { .Light }, s.theme.preset) }
+    s.likes = move p
+}
+
 priv fn refresh(mut s: State) needs { All } fails { rpcbin.Fault } {
-    if s.me is .None { s.me = .Some(whiteboard.users.UsersApi.me()?) }
+    if s.me is .None { s.me = .Some(whiteboard.users.UsersApi.me()?); liked(mut s, whiteboard.users.UsersApi.preferences()?) }
     s.spaces = whiteboard.board.BoardApi.workspaces()?
     s.boards = whiteboard.board.BoardApi.boards("")?
     s.trash = whiteboard.board.BoardApi.trash()?
@@ -302,7 +313,9 @@ pub fn write_in(mut s: State, n: u64, p: Option<Spot>) needs { All } {
     s.sel = [sid.clone()]
     s.sel_lines = []
     s.pop = .None
-    s.writing = .Some(Writing { sid, field, part, area: hero.TextAreaState.new(if field == .Text { text.clone() } else { "" }), line: if field == .Text { "" } else { text.clone() }, at: at_ })
+    let area = hero.TextAreaState.new(if field == .Text { text.clone() } else { "" })
+    at_end(mut area)
+    s.writing = .Some(Writing { sid, field, part, large: i.kind == .Document, area: move area, line: if field == .Text { "" } else { text.clone() }, at: at_ })
 }
 
 pub fn write_label(mut s: State, n: u64) {
@@ -328,6 +341,7 @@ pub fn written(mut s: State) needs { All } fails { rpcbin.Fault } {
         return
     }
     let .Some(n) = s.item_at(w.sid) else { return }
+    if w.field == .Node && text == "" { return }
     // An empty text is nothing that one can see or take.
     if w.field == .Text && s.items[n].kind == .Text && std.text.trim(text) == "" {
         let _ = commit(mut s, whiteboard.canvas.Change { board_sid: "", remove_items: [w.sid.clone()] }, s.items.clone(), s.lines.clone())?
@@ -335,6 +349,8 @@ pub fn written(mut s: State) needs { All } fails { rpcbin.Fault } {
     }
     begin(mut s, [w.sid.clone()], [])
     set_text(mut s.items[n], w.field, w.part, text)
+    // A text is as high as its words.
+    if s.items[n].kind == .Text { s.items[n].place.height = std.f64.max(24.0, high_of(text, s.items[n].place.width, s.items[n].look.font_size)) }
     settle(mut s)?
 }
 

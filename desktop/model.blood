@@ -12,7 +12,7 @@ namespace whiteboard_app
     Undo, Redo, Copy, Cut, Paste, Duplicate, Delete, SelectAll, Front, Back, Group, Ungroup, Lock,
     Left, Center, Right, Top, Middle, Bottom, SpreadX, SpreadY,
     Larger, Smaller, Bold, WordsLeft, WordsCenter, WordsRight, Dash, Thicker, Thinner, Fainter,
-    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, Slide, Direction, View, Export, Star, Minimap, Grid,
+    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, EditLarge, Daughter, Peer, PeerAbove, Outward, Earlier, Later, Fold, Slide, Direction, View, Export, Star, Minimap, Grid,
 }
 
 /// What a text that is typed belongs to.
@@ -22,6 +22,8 @@ pub enum Msg {
     Reload
     Tick { turn: u64 }
     Shade
+    Settings { open: bool }
+    Prefer { edit: whiteboard.users.PreferencesEdit }
     Dismiss { key: str }
     // Home
     Shelve { shelf: Shelf }
@@ -48,6 +50,12 @@ pub enum Msg {
     Write { change: ui.FieldChange }
     WriteLine { text: str }
     Written
+    /// Bold, a list and so on, for what is selected in the text.
+    Restyle { how: Style }
+    /// The text that is typed, in a large window with a preview.
+    Large
+    /// Keeps the words of a node, and makes the next one.
+    WrittenThen { act: Act }
     Unwritten
     Rename
     // Together
@@ -89,7 +97,7 @@ pub enum Grip {
 }
 
 /// A text that is being typed. `area` is for more lines, `line` for one.
-pub struct Writing { pub sid: str, pub field: Field, pub part: str = "", pub area: hero.TextAreaState, pub line: str = "", pub at: Area }
+pub struct Writing { pub sid: str, pub field: Field, pub part: str = "", pub area: hero.TextAreaState, pub line: str = "", pub at: Area, pub large: bool = false }
 
 pub struct State {
     pub theme: hero.theme.Theme
@@ -104,6 +112,8 @@ pub struct State {
     pub client: str
     pub now: i64 = 0
     pub me: Option<whiteboard.users.User> = .None
+    pub likes: whiteboard.users.Preferences = whiteboard.users.Preferences { user_sid: "" }
+    pub settings: bool = false
     pub page: Page = .Home
     pub notices: Vec<hero.Toast> = []
     pub notice: u64 = 0
@@ -252,6 +262,7 @@ pub fn State.open_vote(s: State) -> Option<whiteboard.talk.Vote> { for v in s.ta
 /// The field that is typed in gets the keys, and else the board.
 pub fn board_id() -> ui.Id { ui.key("root").child("board").child("canvas") }
 pub fn area_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("area") }
+pub fn large_id() -> ui.Id { ui.key("root").child("board").child("large").child("place").child("panel").child("both").child("area") }
 pub fn line_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("line").child("edit") }
 
 pub const PAPERS: [str; 10] = ["#fff3a3", "#ffd6a5", "#ffb3ba", "#f9c6e0", "#d9c8ff", "#bcd9ff", "#b5ead7", "#d8f5a2", "#ffffff", "#e5e7eb"]

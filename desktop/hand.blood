@@ -52,8 +52,16 @@ pub fn point(mut s: State, e: ui.InputEvent, mut cmds: ui.Cmds<Msg>) needs { All
         .Cancel => { forget(mut s); s.grip = .None }
         .Wheel { dx, dy, .. } => {
             if s.slide is .Some(_) { return }
-            if e.mods.cmd || e.mods.ctrl { s.cam = s.cam.zoomed(s.cam.zoom * std.f64.exp(dy.to_f64() * 0.01), e.x - e.rect.x, e.y - e.rect.y) }
-            else { let (x, y) = if e.mods.shift && dx == 0.0 { (dy, dx) } else { (dx, dy) }; s.cam.x -= x.to_f64() / s.cam.zoom; s.cam.y -= y.to_f64() / s.cam.zoom }
+            // `dy` counts down the page: up is larger. A mouse says less at once than fingers do, so no step is too large.
+            if e.mods.cmd || e.mods.ctrl || (s.likes.scroll_zooms && !e.mods.shift) {
+                let by = std.f64.max(-25.0, std.f64.min(25.0, dy.to_f64()))
+                s.cam = s.cam.zoomed(s.cam.zoom * std.f64.exp(by * -0.01), e.x - e.rect.x, e.y - e.rect.y)
+                return
+            }
+            let (x, y) = if e.mods.shift && dx == 0.0 { (dy, dx) } else { (dx, dy) }
+            let way = if s.likes.scroll_reversed { -1.0 } else { 1.0 }
+            s.cam.x += x.to_f64() * way / s.cam.zoom
+            s.cam.y += y.to_f64() * way / s.cam.zoom
         }
         .Key { key, .. } => pressed(mut s, key, e.mods, mut cmds)?
         .KeyUp { key } => if key is .Space { s.space_down = false }
@@ -78,7 +86,8 @@ priv fn press(mut s: State, p: Spot, clicks: u32, mods: ui.Mods) needs { All } f
         let sid = s.sel_lines[0].clone()
         for first in [true, false] { if apart(p, if first { r[0] } else { r[r.len() - 1] }) <= far { s.grip = .End { sid: move sid, first, to: p }; return } }
     }
-    if s.selected_area() is .Some(a) && !s.any_locked() {
+    // Around the node of a mindmap there are none: there one makes nodes.
+    if s.selected_area() is .Some(a) && !s.any_locked() && s.node() is .None {
         let turn = if s.one() is .Some(n) { s.items[n].place.rotation } else { 0.0 }
         let q = turned(p, a.middle(), 0.0 - turn)
         let sids = s.family(s.sel)
@@ -342,7 +351,7 @@ priv fn make(mut s: State, a: Spot, b: Spot) needs { All } fails { rpcbin.Fault 
     if tool != .Frame { for f in s.items { if f.kind == .Frame && area_of(f.place).has(area_of(i.place).middle()) { i.frame_sid = sid_of(f.sid) } } }
     let sids = add(mut s, [move i], [])?
     if tool == .Frame { adopt(mut s, sids[0])? }
-    if (tool == .Sticky || tool == .Shape) && s.item_at(sids[0]) is .Some(n) { write_in(mut s, n, .None) }
+    if tool is .Sticky | .Shape | .Document && s.item_at(sids[0]) is .Some(n) { write_in(mut s, n, .None) }
 }
 
 /// A new frame takes what already stands in it.
@@ -360,6 +369,8 @@ priv fn adopt(mut s: State, frame: str) needs { All } fails { rpcbin.Fault } {
 
 priv fn typed(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
     if s.slide is .Some(_) { return }
+    // On a node one types its words.
+    if s.node() is .Some((n, _)) && text != "?" && text != "+" && text != "-" && text != " " { write_in(mut s, n, .None); if s.writing.take() is .Some(w) { w.line = text.clone(); s.writing = .Some(move w) }; return }
     match text {
         "v" => take(mut s, .Select), "h" => take(mut s, .Hand), "s" | "n" => take(mut s, .Sticky), "t" => take(mut s, .Text), "r" => { s.shape = .Rectangle; take(mut s, .Shape) }, "o" => { s.shape = .Ellipse; take(mut s, .Shape) }
         "l" | "c" => take(mut s, .Line), "d" | "p" => take(mut s, .Pen), "e" => take(mut s, .Eraser), "m" => take(mut s, .Mindmap), "k" => take(mut s, .Kanban), "f" => take(mut s, .Frame), ":" => { take(mut s, .Emoji); s.pop = .Emoji }
@@ -370,7 +381,7 @@ priv fn typed(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) needs { All } fai
 }
 
 /// The node of a mindmap that is selected, in the one item that is.
-priv fn State.node(s: State) -> Option<(u64, u64)> {
+pub fn State.node(s: State) -> Option<(u64, u64)> {
     if s.part == "" { return .None }
     let n = s.one()?
     let k: Option<u64> = .None
@@ -383,6 +394,20 @@ priv fn pressed(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Ms
         match key { .Right | .Down | .Space | .Enter | .PageDown => step_slide(mut s, 1), .Left | .Up | .PageUp | .Backspace => step_slide(mut s, -1), .Escape => step_slide(mut s, 0), _ => () }
         return
     }
+    if s.node() is .Some(_) {
+        let far = mods.cmd || mods.ctrl
+        let act: Option<Act> = match key {
+            .Tab => .Some(if mods.shift { .Outward } else { .Daughter })
+            .Enter => .Some(if mods.shift { .PeerAbove } else { .Peer })
+            .Space => .Some(.Edit)
+            .Char { ch: 46 } if far => .Some(.Fold)
+            .Up | .Left if far => .Some(.Earlier)
+            .Down | .Right if far => .Some(.Later)
+            _ => .None
+        }
+        if act is .Some(a) { return act_on(mut s, a, mut cmds)? }
+        if key is .Up | .Down | .Left | .Right && !far && !mods.shift { step_node(mut s, key); return }
+    }
     if mods.cmd || mods.ctrl {
         let act: Option<Act> = match key {
             .Char { ch: 122 } => .Some(if mods.shift { .Redo } else { .Undo }), .Char { ch: 121 } => .Some(.Redo), .Char { ch: 97 } => .Some(.SelectAll), .Char { ch: 99 } => .Some(.Copy), .Char { ch: 120 } => .Some(.Cut), .Char { ch: 118 } => .Some(.Paste), .Char { ch: 100 } => .Some(.Duplicate)
@@ -391,7 +416,6 @@ priv fn pressed(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Ms
         if act is .Some(a) { act_on(mut s, a, mut cmds)? }
         return
     }
-    if s.node() is .Some((n, k)) && (key is .Tab || key is .Enter && !mods.shift) { add_node(mut s, n, k, key is .Tab)?; return }
     match key {
         .Escape => { if s.pop != .None || s.menu is .Some(_) { s.pop = .None; s.menu = .None } else if !(s.grip is .None) { forget(mut s); s.grip = .None } else if s.tool != .Select { take(mut s, .Select) } else { s.sel = []; s.sel_lines = []; s.part = ""; s.panel = .None } }
         .Delete | .Backspace => act_on(mut s, .Delete, mut cmds)?
@@ -413,19 +437,89 @@ priv fn pressed(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Ms
 
 
 
-/// Tab gives a node a child, Enter one beside it. Its words are typed at once.
-priv fn add_node(mut s: State, n: u64, k: u64, child: bool) needs { All } fails { rpcbin.Fault } {
+/// A new node: a daughter of the one that is selected, or a peer after or before it. Its words are typed at once.
+priv fn add_node(mut s: State, act: Act) needs { All } fails { rpcbin.Fault } {
+    let .Some((n, k)) = s.node() else { return }
     let sid = sid_of(s.items[n].sid)
     let .Some(m) = s.items[n].mindmap.clone() else { return }
     let id = "n${s.now}-${s.undo.len()}"
-    let parent = if child || k == 0 { m.nodes[k].id.clone() } else { m.nodes[k].parent.clone() }
+    // What all comes from has no peer.
+    let child = act == .Daughter || k == 0
+    let parent = if child { m.nodes[k].id.clone() } else { m.nodes[k].parent.clone() }
     if child { m.nodes[k].collapsed = false }
-    m.nodes.push(whiteboard.canvas.MindmapNode { id: id.clone(), parent, text: "New", color: if k == 0 { INKS[2 + m.nodes.len() % 8].clone() } else { "" } })
+    let color = if parent == "" || parent == m.nodes[0].id { INKS[2 + m.nodes.len() % 8].clone() } else { "" }
+    let new = whiteboard.canvas.MindmapNode { id: id.clone(), parent, text: "New idea", color }
+    let at_ = if child { m.nodes.len() } else if act == .PeerAbove { k } else { k + 1 }
+    if at_ >= m.nodes.len() { m.nodes.push(move new) } else { m.nodes = [x.clone() for x in with_node(m.nodes, at_, new)] }
     begin(mut s, [sid.clone()], [])
     refit(mut s.items[n], move m)
     settle(mut s)?
     s.part = id
     if s.item_at(sid) is .Some(x) { write_in(mut s, x, .None); if s.writing.take() is .Some(w) { w.line = ""; s.writing = .Some(move w) } }
+}
+
+/// The nodes with one more at a place. The first stays the first: all comes from it.
+pub fn with_node(nodes: Vec<whiteboard.canvas.MindmapNode>, at_: u64, x: whiteboard.canvas.MindmapNode) -> Vec<whiteboard.canvas.MindmapNode> {
+    let out: Vec<whiteboard.canvas.MindmapNode> = []
+    for i in 0..nodes.len() { if i == at_ { out.push(x.clone()) }; out.push(nodes[i].clone()) }
+    if at_ >= nodes.len() { out.push(x.clone()) }
+    out
+}
+
+/// The nodes when one goes a level out, or changes places with the peer before or after it. `none`: that cannot be.
+pub fn moved_node(nodes: Vec<whiteboard.canvas.MindmapNode>, k: u64, act: Act) -> Option<Vec<whiteboard.canvas.MindmapNode>> {
+    if k == 0 { return .None }
+    let root = nodes[0].id.clone()
+    let up = if nodes[k].parent == "" { root.clone() } else { nodes[k].parent.clone() }
+    let x = nodes[k].clone()
+    if act == .Outward {
+        if up == root { return .None }
+        let p = nodes.find_index() { y => y.id == up }?
+        x.parent = nodes[p].parent.clone()
+        if (x.parent == root || x.parent == "") && x.color == "" { x.color = INKS[2 + k % 8].clone() }
+        let rest: Vec<whiteboard.canvas.MindmapNode> = [y.clone() for y in nodes if y.id != x.id]
+        let q = rest.find_index() { y => y.id == up }?
+        return .Some(with_node(rest, q + 1, x))
+    }
+    let peers: Vec<u64> = [i for i in 1..nodes.len() if nodes[i].parent == nodes[k].parent || (up == root && (nodes[i].parent == "" || nodes[i].parent == root))]
+    let i = peers.find_index() { y => y == k }?
+    if act == .Earlier && i == 0 || act == .Later && i + 1 >= peers.len() { return .None }
+    let other = if act == .Earlier { peers[i - 1] } else { peers[i + 1] }
+    let out = nodes.clone()
+    out[k] = nodes[other].clone()
+    out[other] = move x
+    .Some(out)
+}
+
+priv fn move_node(mut s: State, act: Act) needs { All } fails { rpcbin.Fault } {
+    let .Some((n, k)) = s.node() else { return }
+    let .Some(m) = s.items[n].mindmap.clone() else { return }
+    if act == .Fold { if !(m.nodes.any() { x => x.parent == m.nodes[k].id }) { return }; m.nodes[k].collapsed = !m.nodes[k].collapsed }
+    else { let .Some(nodes) = moved_node(m.nodes, k, act) else { return }; m.nodes = nodes.clone() }
+    begin(mut s, [sid_of(s.items[n].sid)], [])
+    refit(mut s.items[n], move m)
+    settle(mut s)?
+}
+
+/// The arrows go to the nearest node on that side.
+priv fn step_node(mut s: State, key: ui.KeyIn) {
+    let .Some((n, _)) = s.node() else { return }
+    let parts = parts_of(s.items[n], s.today())
+    let at_: Option<Spot> = .None
+    for x in parts { if x.kind == .Node && x.id == s.part { at_ = .Some(x.at.middle()) } }
+    let .Some(p) = at_ else { return }
+    let best = std.f64.MAX
+    let to = ""
+    for x in parts {
+        if x.kind != .Node || x.id == s.part { continue }
+        let q = x.at.middle()
+        let (dx, dy) = (q.x - p.x, q.y - p.y)
+        let (ahead, aside) = match key { .Left => (0.0 - dx, dy), .Right => (dx, dy), .Up => (0.0 - dy, dx), _ => (dy, dx) }
+        if ahead < 1.0 { continue }
+        let far = ahead + std.f64.abs(aside) * if key is .Left | .Right { 0.7 } else { 2.0 }
+        if far < best { best = far; to = x.id.clone() }
+    }
+    if to != "" { s.part = to }
 }
 
 // ── actions ─────────────────────────────────────────────────────────────────
@@ -435,6 +529,9 @@ pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fail
     settle_view(mut s, room)
     let (cx, cy) = (s.room.w / 2.0, s.room.h / 2.0)
     match act {
+        .Daughter | .Peer | .PeerAbove => add_node(mut s, act)?
+        .Outward | .Earlier | .Later | .Fold => move_node(mut s, act)?
+        .EditLarge => if s.one() is .Some(n) { write_in(mut s, n, .None); if s.writing.take() is .Some(w) { w.large = true; s.writing = .Some(move w) } }
         .Undo => if (try s.undo.pop()).ok() is .Some(c) { let (_, back) = ask(mut s, c.clone(), s.items.clone(), s.lines.clone())?; s.redo.push(move back) }
         .Redo => if (try s.redo.pop()).ok() is .Some(c) { let (_, back) = ask(mut s, c.clone(), s.items.clone(), s.lines.clone())?; s.undo.push(move back) }
         .Copy | .Cut => {
@@ -465,10 +562,12 @@ pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fail
             if s.node() is .Some((n, k)) && k > 0 {
                 let .Some(m) = s.items[n].mindmap.clone() else { return }
                 let gone = under(m, s.part)
+                let up = if m.nodes[k].parent == "" { m.nodes[0].id.clone() } else { m.nodes[k].parent.clone() }
                 m.nodes.retain { x => !gone.contains(x.id) }
                 begin(mut s, [s.sel[0].clone()], [])
                 refit(mut s.items[n], move m)
-                s.part = ""
+                // One goes on from where it hung.
+                s.part = up
                 return settle(mut s)?
             }
             if s.one() is .Some(n) && s.part != "" && s.items[n].kanban.clone() is .Some(k) {

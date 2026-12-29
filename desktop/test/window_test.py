@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The main work in the window, on the real whiteboard service of this Hero, in windows that are not on the screen.
 
-    window_test.py PROGRAM [FOLDER]     FOLDER: where pictures go
+    window_test.py PROGRAM [FOLDER]     FOLDER: where pictures go. ONLY=draw or ONLY=plan: one half
 
 Two windows work side by side, each on boards of its own whose names start with test_; both take them away again.
 """
@@ -46,6 +46,14 @@ class Window:
         self.n += 1
         if self.pictures: open(f"{self.pictures}/{self.name}_{self.n:02}_{name}.png", "wb").write(self.ui.picture("ui_screenshot"))
 
+    def place(self, label):
+        m = re.search(rf'button "{re.escape(label)}.*?  at (-?\d+),(-?\d+)', self.all())
+        assert m, f"no {label!r} in\n{self.all()}"
+        return int(m.group(1)), int(m.group(2))
+
+    def scroll(self, dy, *mods): self.ui("ui_scroll", x=640, y=600, dy=dy, **({"mods": "+".join(mods)} if mods else {}))
+    def zoom(self): return int(re.search(r'text "(\d+)%"', self.all()).group(1))
+
     def start(self, template, board):
         self.click(f"{template} ")
         old = re.search(r'button "(?!Share)([^"]+)"  at 56,17', self.all()).group(1)
@@ -76,7 +84,9 @@ def draw(w, me):
     w.start("Blank board", me)
     w.key("s"); w.at(400, 300); w.type("Hello board"); w.picture("typing"); w.key("Escape")
     w.has("sticky: Hello board")
-    w.key("r"); w.drag(700, 250, 900, 380); w.type("A box"); w.key("Escape")
+    w.key("Enter"); w.key("cmd+a"); w.key("cmd+b"); w.picture("styles"); w.key("Escape")
+    w.has("sticky: **Hello board**"); w.key("cmd+z"); w.has("sticky: Hello board")
+    w.key("Escape"); w.key("r"); w.drag(700, 250, 900, 380); w.type("A box"); w.key("Escape")
     w.has("shape: A box")
     w.key("cmd+z"); w.has("shape: ")
     w.key("cmd+shift+z"); w.has("shape: A box")
@@ -97,6 +107,12 @@ def draw(w, me):
     w.click("Close the panel")
     w.click("Vote"); w.click("Start a vote"); w.at(800, 315); w.click("Vote for this"); w.picture("vote")
     w.click("Vote"); w.click("Close the vote")
+    w.key("Escape"); w.click("Document"); w.at(1000, 560); w.sees("Preview: ")
+    w.key("cmd+a"); w.type("# Plan for the week"); w.key("Enter", "Enter"); w.type("Some **bold**, *soft*, ~~old~~ and `code`, [a link](https://example.org)."); w.key("Enter", "Enter")
+    w.type("- [x] made"); w.key("Enter"); w.type("to do"); w.key("Enter", "Enter", "Enter"); w.type("| Who | What |"); w.key("Enter"); w.type("|---|---|"); w.key("Enter"); w.type("| Ann | Draws |")
+    w.sees("Preview: Plan for the week"); w.picture("large"); w.click("Done"); w.lacks("Preview: ")
+    w.until("the list did not go on", lambda: "- [ ] to do" in w.all()); w.picture("document"); w.key("Escape", "Escape")
+    w.click("Settings"); w.picture("settings"); w.key("Escape")
     w.click("Timer"); w.click("3 min"); w.sees('text "2:5'); w.click("Timer"); w.click("Stop the timer")
 
 
@@ -111,6 +127,17 @@ def plan(w, me):
     w.start("Mindmap", me + "_mind")
     w.at(742, 383); w.key("Tab"); w.type("A deeper thought"); w.key("Enter")
     w.until("no thought", lambda: any("A deeper thought" in i for i in w.items())); w.picture("mindmap")
+    w.key("Enter"); w.type("A peer"); w.key("Enter")
+    w.until("no peer", lambda: any("A deeper thought, A peer" in i for i in w.items())); w.picture("mind_keys")
+    x, y = w.place("Daughter  ")
+    w.scroll(60); assert w.place("Daughter  ") == (x, y - 60), "the board does not go with the scroll"
+    w.scroll(-60); assert w.place("Daughter  ") == (x, y)
+    z = w.zoom(); w.scroll(-20, "cmd"); assert w.zoom() > z, "up with the command key is not larger"
+    w.scroll(20, "cmd"); assert w.zoom() == z
+    w.key("Up"); w.type("Deep"); w.key("Enter"); w.until("not renamed", lambda: any("Deep, A peer" in i for i in w.items()))
+    w.click("Daughter  "); w.type("By hand"); w.key("Tab"); w.type("Under it"); w.key("Enter")
+    w.until("no daughters", lambda: any("By hand, Under it" in i for i in w.items()))
+    w.key("shift+Tab"); w.key("Backspace"); w.until("still there", lambda: not any("Under it" in i for i in w.items()))
     w.click("All boards"); w.start("Brainstorm", me + "_ideas")
     w.click("Present"); w.sees("1 of 3"); w.key("Right"); w.sees("2 of 3"); w.picture("slide"); w.key("Escape"); w.lacks("of 3")
     w.click("All boards"); w.start("Blank board", me + "_dates")
@@ -126,23 +153,26 @@ def plan(w, me):
 def run(work, program, pictures, failed):
     me = f"test_{work.__name__}_{os.getpid()}"
     boards = [me, me + "_mind", me + "_ideas", me + "_dates"]
+    began = time.time()
     with Ui() as ui:
         w = Window(ui, work.__name__, pictures)
-        ui("ui_start", window=f"test_whiteboard_{work.__name__}", command=[os.path.abspath(program)])
         try:
+            ui("ui_start", window=f"test_whiteboard_{work.__name__}", command=[os.path.abspath(program)])
             try: work(w, me)
             except Exception:
                 w.picture("failed")
                 raise
             finally: w.clean(boards)
-            print(f"{work.__name__}: ok", flush=True)
+            print(f"{work.__name__}: ok, {time.time() - began:.0f} s", flush=True)
         except Exception: failed.append(f"{work.__name__}: {traceback.format_exc()}")
-        finally: ui("ui_stop", window=f"test_whiteboard_{work.__name__}")
+        finally:
+            try: ui("ui_stop", window=f"test_whiteboard_{work.__name__}")
+            except Exception as e: failed.append(f"{work.__name__}: not stopped: {e}")
 
 
 if __name__ == "__main__":
     failed = []
-    both = [threading.Thread(target=run, args=(f, sys.argv[1], (sys.argv[2:] or [None])[0], failed)) for f in (draw, plan)]
+    both = [threading.Thread(target=run, args=(f, sys.argv[1], (sys.argv[2:] or [None])[0], failed)) for f in (draw, plan) if f.__name__ in (os.environ.get("ONLY") or "draw plan")]
     for t in both: t.start()
     for t in both: t.join()
     if failed: sys.exit("\n".join(failed))

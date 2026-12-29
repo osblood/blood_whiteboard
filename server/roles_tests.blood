@@ -52,6 +52,8 @@ priv fn all_calls(s: Stage) -> Vec<Said> needs { Work } {
             heard("system/ping", .Nothing, try whiteboard.system.SystemApi.ping()),
             heard("users/me", .Nothing, try whiteboard.users.UsersApi.me()),
             heard("users/me_edit", .Nothing, try whiteboard.users.UsersApi.me_edit(whiteboard.users.MeEdit { name: .Some("x") })),
+            heard("users/preferences", .Nothing, try whiteboard.users.UsersApi.preferences()),
+            heard("users/preferences_edit", .Nothing, try whiteboard.users.UsersApi.preferences_edit(whiteboard.users.PreferencesEdit { dark: .Some(true) })),
             heard("board/workspaces", .Nothing, try whiteboard.board.BoardApi.workspaces()),
             heard("board/boards", .Nothing, try whiteboard.board.BoardApi.boards("")),
             heard("board/board_open", .View, try whiteboard.board.BoardApi.board_open(b)),

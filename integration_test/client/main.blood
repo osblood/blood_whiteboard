@@ -160,6 +160,9 @@ priv fn rest() needs { All } fails { rpcbin.Fault } {
     must(whiteboard.talk.TalkApi.comment_remove(sid_of(said_it.sid))? == 1, "the comment stayed")?
     let me = whiteboard.users.UsersApi.me()?
     must(whiteboard.users.UsersApi.me_edit(whiteboard.users.MeEdit { name: .Some("Test") })?.sid == me.sid, "another user after an edit")?
+    let liked = whiteboard.users.UsersApi.preferences()?
+    must(whiteboard.users.UsersApi.preferences_edit(whiteboard.users.PreferencesEdit { scroll_zooms: .Some(!liked.scroll_zooms) })?.scroll_zooms != liked.scroll_zooms, "an edit of the preferences is lost")?
+    must(whiteboard.users.UsersApi.preferences_edit(whiteboard.users.PreferencesEdit { scroll_zooms: .Some(liked.scroll_zooms) })? .scroll_zooms == liked.scroll_zooms, "the preferences do not go back")?
     must(whiteboard.users.UsersApi.people(b)?.len() == 1, "who made it is not there")?
     let put = whiteboard.share.ShareApi.member_put(whiteboard.share.MemberPut { board_sid: b.clone(), user_sid: sid_of(me.sid), role: .Editor })?
     must(put.role == .Editor && whiteboard.share.ShareApi.members(b)?.len() == 1, "no member")?

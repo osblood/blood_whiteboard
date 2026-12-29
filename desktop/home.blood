@@ -16,6 +16,7 @@ pub fn home(s: State, mut v: ui.View<Msg>) {
                 for x in s.spaces { let sid = sid_of(x.sid); place(mut v, sid, .Folder, x.name, s.space == sid, t, .Space { sid: sid.clone() }) }
             }
             v.spacer("space", .Fill, .Fill)
+            place(mut v, "settings", .Settings, "Settings", s.settings, t, .Settings { open: true })
             place(mut v, "shade", if t.is_dark() { .Sun } else { .Moon }, if t.is_dark() { "Light" } else { "Dark" }, false, t, .Shade)
         }
         v.scroll("page", ui.Box { h: .Fill, gap: 18.0, pad: all(28.0) }) { mut v =>

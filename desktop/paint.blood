@@ -63,7 +63,7 @@ pub fn words(mut v: ui.View<Msg>, text: str, at_: ui.Rect, size: f32, face: u8, 
 }
 
 /// One line in a box, upright in its middle. The pins of `paint_text` count from the layer, not from the box.
-priv fn said_at(mut v: ui.View<Msg>, text: str, at_: ui.Rect, size: f32, face: u8, color: ui.Color, pin: ui.Pin) {
+pub fn said_at(mut v: ui.View<Msg>, text: str, at_: ui.Rect, size: f32, face: u8, color: ui.Color, pin: ui.Pin) {
     let font = ui.Font.sized(size, face)
     let x = match pin { .Start => at_.x, .Center => at_.x + (at_.w - v.measure_text(text, font)) / 2.0, .End => at_.x + at_.w - v.measure_text(text, font) }
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect { x, y: at_.y + (at_.h - size * 1.2) / 2.0, w: at_.w + size, h: size * 1.2 }, color, font })
@@ -114,6 +114,7 @@ pub fn item(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, mut v
     let clear = ui.Color.clear()
     let (paper, line, plain, faint) = (hero.ink(t.surface).scale_alpha(a), hero.ink(t.border).scale_alpha(a), hero.ink(t.foreground).scale_alpha(a), hero.ink(t.muted).scale_alpha(a))
     let size = i.look.font_size.to_f32() * z
+    let link = if i.look.fill != "" && is_light(ink_of(i.look.fill, clear, 1.0)) { ui.Color.from_rgb(0x1d4ed8, 1.0) } else { hero.ink(t.link) }
     let typing = if s.writing is .Some(w) { w.field == .Text && w.sid == sid_of(i.sid) } else { false }
     match i.kind {
         .Sticky => {
@@ -121,11 +122,11 @@ pub fn item(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, mut v
             shade(mut v, r, 3.0 * z, std.f32.min(z, 1.5))
             fill(mut v, r, body, 3.0 * z)
             let pad = 14.0 * z
-            if !typing { words(mut v, i.text, r.inset(pad), size, face_of(i.look), ink_of(i.look.text_color, if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, a), i.look.align, i.look.valign, true) }
+            if !typing { marked(mut v, i.text, r.inset(pad), size, face_of(i.look), ink_of(i.look.text_color, if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, a), link, i.look.align, i.look.valign, true) }
         }
         .Text => {
             if i.look.fill != "" { fill(mut v, r, ink_of(i.look.fill, clear, a), 4.0 * z) }
-            if !typing { words(mut v, i.text, ui.Rect { h: std.f32.max(r.h, 4000.0), ..r }, size, face_of(i.look), ink_of(i.look.text_color, plain, 1.0), i.look.align, .Top, false) }
+            if !typing { marked(mut v, i.text, ui.Rect { h: std.f32.max(r.h, 4000.0), ..r }, size, face_of(i.look), ink_of(i.look.text_color, plain, 1.0), link, i.look.align, .Top, false) }
         }
         .Shape => {
             let body = ink_of(i.look.fill, clear, a)
@@ -133,7 +134,7 @@ pub fn item(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, mut v
             let w = (i.look.stroke_width * c.zoom).to_f32()
             if i.shape is .Rectangle | .Rounded && i.place.rotation == 0.0 && i.look.dash == .Solid { edged(mut v, r, body, if i.shape == .Rounded { std.f32.min(18.0 * z, std.f32.min(r.w, r.h) / 2.0) } else { 0.0 }, edge, w) } else { shape(mut v, c, room, i, body, edge) }
             let (px, py): (f32, f32) = match i.shape { .Diamond | .Star => (0.22, 0.24), .Triangle => (0.26, 0.42), .Ellipse | .Cloud => (0.14, 0.14), .Parallelogram | .Hexagon | .Pentagon => (0.2, 0.12), .Cross => (0.1, 0.34), .Arrow => (0.06, 0.26), _ => (0.05, 0.06) }
-            if !typing { v.stack("words", all_of()) { mut v => words(mut v, i.text, ui.Rect { x: r.x + r.w * px, y: r.y + r.h * py + (if i.shape == .Triangle { 0.0 } else { 0.0 }), w: r.w * (1.0 - px * 2.0), h: r.h * (1.0 - py * if i.shape == .Triangle { 1.1 } else if i.shape == .Callout { 5.0 } else { 2.0 }) }, size, face_of(i.look), ink_of(i.look.text_color, if body.a < 0.3 { plain } else if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, a), i.look.align, i.look.valign, true) } }
+            if !typing { v.stack("words", all_of()) { mut v => marked(mut v, i.text, ui.Rect { x: r.x + r.w * px, y: r.y + r.h * py + (if i.shape == .Triangle { 0.0 } else { 0.0 }), w: r.w * (1.0 - px * 2.0), h: r.h * (1.0 - py * if i.shape == .Triangle { 1.1 } else if i.shape == .Callout { 5.0 } else { 2.0 }) }, size, face_of(i.look), ink_of(i.look.text_color, if body.a < 0.3 { plain } else if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, a), link, i.look.align, i.look.valign, true) } }
         }
         .Frame => {
             edged(mut v, r, ink_of(i.look.fill, if t.is_dark() { hero.ink(t.surface).scale_alpha(0.55) } else { ui.Color.from_rgb(0xffffff, 0.75) }, 1.0), 6.0, ink_of(i.look.stroke, line, 1.0), 1.0)
@@ -171,7 +172,7 @@ pub fn item(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, mut v
             line_of(mut v, i.link, ui.Rect { x: r.x + 14.0 * z, y: r.y, w: r.w - 28.0 * z, h: 36.0 * z }, 13.0 * z, ui.FACE_REGULAR, faint, .Start)
             words(mut v, if i.text != "" { i.text } else { "Web page" }, ui.Rect { x: r.x + 14.0 * z, y: r.y + 44.0 * z, w: r.w - 28.0 * z, h: r.h - 52.0 * z }, 18.0 * z, ui.FACE_MEDIUM, plain, .Center, .Middle, true)
         }
-        .Document => { shade(mut v, r, 6.0 * z, std.f32.min(z, 1.5)); edged(mut v, r, paper, 6.0 * z, line, 1.0); if !typing { document(mut v, i.text, r.inset(24.0 * z), z, plain, faint) } }
+        .Document => { shade(mut v, r, 6.0 * z, std.f32.min(z, 1.5)); edged(mut v, r, paper, 6.0 * z, line, 1.0); if !typing { marked(mut v, i.text, r.inset(24.0 * z), 15.0 * z, ui.FACE_REGULAR, plain, hero.ink(t.link), .Left, .Top, false) } }
         .Kanban => if i.kanban is .Some(k) { kanban(s, c, i, k, mut v) }
         .Mindmap => if i.mindmap is .Some(m) { mindmap(s, c, room, i, m, mut v) }
         .Calendar => if i.calendar is .Some(k) { calendar(s, c, i, k, mut v) }
@@ -179,23 +180,6 @@ pub fn item(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, mut v
 }
 
 pub fn all_of() -> ui.Box { ui.Box { h: .Fill } }
-
-/// Markdown, as far as one sees it from a distance: titles, points and text.
-priv fn document(mut v: ui.View<Msg>, text: str, r: ui.Rect, z: f32, plain: ui.Color, faint: ui.Color) {
-    let y = r.y
-    for l in text.split("\n") {
-        let (size, face, body, dx): (f32, u8, str, f32) = if l.starts_with("### ") { (17.0, ui.FACE_BOLD, l[4..l.len()].clone(), 0.0) } else if l.starts_with("## ") { (21.0, ui.FACE_BOLD, l[3..l.len()].clone(), 0.0) } else if l.starts_with("# ") { (27.0, ui.FACE_BOLD, l[2..l.len()].clone(), 0.0) } else if l.starts_with("- ") || l.starts_with("* ") { (15.0, ui.FACE_REGULAR, "•  ${l[2..l.len()]}", 8.0) } else if l.starts_with("> ") { (15.0, ui.FACE_REGULAR, l[2..l.len()].clone(), 14.0) } else { (15.0, ui.FACE_REGULAR, std.text.replace(l, "**", ""), 0.0) }
-        if size * z < 2.5 { return }
-        let step = size * z * 1.45
-        if l.starts_with("> ") { fill(mut v, ui.Rect { x: r.x, y, w: 3.0 * z, h: step }, faint, 1.0) }
-        for part in wrapped(mut v, body, ui.Font.sized(size * z, face), r.w - dx * z) {
-            if y + step > r.y + r.h { return }
-            said_at(mut v, part, ui.Rect { x: r.x + dx * z, y, w: r.w, h: step }, size * z, face, plain, .Start)
-            y += step
-        }
-        if size > 16.0 { y += 5.0 * z }
-    }
-}
 
 priv fn kanban(s: State, c: Camera, i: whiteboard.canvas.Item, k: whiteboard.canvas.Kanban, mut v: ui.View<Msg>) {
     let t = s.theme

@@ -1,0 +1,8 @@
+/// `trackpad`: a pinch on the trackpad of a Mac, as a zoom that a Blood window understands.
+Package {
+    name: "trackpad"
+    ffi: .Some { value: Ffi {
+        symbols: ["blood_trackpad_*"]
+        common: Link { c_sources: ["trackpad.c"] }
+    } }
+}

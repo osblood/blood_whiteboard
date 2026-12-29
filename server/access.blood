@@ -55,7 +55,7 @@ priv fn instead_of(domain: str, name: str) -> str {
         ("item_", "canvas_change"), ("connector_", "canvas_change"),
         ("comment_", "comment_add, comment_edit or comment_remove"), ("reaction_", "reaction_toggle"),
         ("vote_", "vote_start, vote_cast or vote_close"), ("version_", "version_save or version_restore"),
-        ("member_", "member_put or member_remove"), ("link_", "links, link_make or link_remove"), ("user_", "me_edit"),
+        ("member_", "member_put or member_remove"), ("link_", "links, link_make or link_remove"), ("user_", "me_edit"), ("preferences_", "preferences or preferences_edit"),
     ]
     for (start, other) in kinds { if name.starts_with(start) { return other.clone() } }
     "board_import"
