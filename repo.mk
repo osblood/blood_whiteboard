@@ -13,7 +13,7 @@ tools: gen ## Its client, in target/work
 .PHONY: ui ui-run ui-test install-ui
 ui: libs ## The window, in target/hboard_ui
 	@mkdir -p target
-	@$(BLOOD) build hboard_ui.main -o target/hboard_ui.new && mv -f target/hboard_ui.new target/hboard_ui
+	@$(BLOOD_LIB)/scripts/build_window.py hboard_ui.main target/hboard_ui.new && mv -f target/hboard_ui.new target/hboard_ui
 
 install-ui: ui ## Build the window and put it in ~/hero/bin, as hboard_ui
 	@mkdir -p $(BIN) && cp target/hboard_ui $(BIN)/hboard_ui.new && mv -f $(BIN)/hboard_ui.new $(BIN)/hboard_ui

@@ -1,4 +1,4 @@
-# Standard Makefile for a Hero service in Blood, version 6. `make` shows what it can do.
+# Standard Makefile for a Hero service in Blood, version 7. `make` shows what it can do.
 #
 # This file is THE SAME in every Blood repo: do not change it here. What is special for this repo
 # goes in repo.mk. Source: skill blood_makefile, blood_skills. The targets have the names of the
@@ -15,6 +15,7 @@ include lib.mk
 NAME     ?= $(notdir $(patsubst %/,%,$(firstword $(wildcard services/*/))))
 DIR      ?= server
 PKG      ?= $(shell sed -n 's/^ *name: "\([^"]*\)".*/\1/p' $(DIR)/package.blood | head -1)
+ROOT     ?= $(PKG)
 CONTRACT ?= $(NAME)
 SCHEMAS  ?= services/$(CONTRACT)/oschemas
 INTEGRATION_CMD ?= $(if $(wildcard integration_test/run.sh),integration_test/run.sh,echo "$(NAME) has no integration_test/run.sh")
@@ -28,6 +29,11 @@ M      ?=
 # With $(BLOOD), its full path: the make of macOS (3.81) looks for a plain name in the PATH it began with.
 BLOOD   ?= $(or $(shell command -v blood),$(HOME)/.local/blood/blood)
 export PATH := $(dir $(BLOOD)):$(PATH)
+ifeq ($(shell command -v clang >/dev/null 2>&1 || echo no),no)
+  ifneq ($(wildcard $(HOME)/.local/blood-ui/bin/ui-clang),)
+    export BLOOD_CC ?= $(HOME)/.local/blood-ui/bin/ui-clang
+  endif
+endif
 BIN     := $(or $(PATH_BIN),$(HOME)/hero/bin)
 OSCHEMA_REPO ?= $(HOME)/hero/code/blood_oschema
 OSCHEMA := $(OSCHEMA_REPO)/target/bin/oschema
@@ -58,10 +64,10 @@ stamp:
 	@cmp -s target/stamp.new $(DIR)/stamp.blood || cp target/stamp.new $(DIR)/stamp.blood
 
 build: gen ## The one binary, for debug: builds fast
-	@$(BLOOD) build --dev $(PKG).main -o target/$(NAME)
+	@$(BLOOD) build --dev $(ROOT).main -o target/$(NAME)
 
 release: gen ## The one binary, optimized
-	@$(BLOOD) build $(PKG).main -o target/$(NAME)
+	@$(BLOOD) build $(ROOT).main -o target/$(NAME)
 
 install: release ## Build and put it in ~/hero/bin
 	@# A new file, then a rename: macOS stops a program whose file is written over while it runs.
