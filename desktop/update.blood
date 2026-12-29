@@ -1,0 +1,401 @@
+/// What happens on each message, and what is asked of the service for it.
+namespace whiteboard_app
+
+/// In the window these are the real service, in a test one in memory.
+pub bundle All = {
+    whiteboard.board.BoardApi, whiteboard.canvas.CanvasApi, whiteboard.session.SessionApi, whiteboard.share.ShareApi, whiteboard.talk.TalkApi, whiteboard.users.UsersApi,
+}
+
+priv const TICK_MS: i64 = 600
+priv const UNDO_STEPS: u64 = 200
+
+pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    match msg {
+        .Reload => refresh(mut s)?
+        .Tick { turn } => if turn == s.turn && s.page == .Board { cmds.after(std.time.millis(TICK_MS), .Tick { turn }); listen(mut s)? }
+        .Shade => s.theme = hero.theme.Theme.skin(if s.theme.is_dark() { .Light } else { .Dark }, s.theme.preset)
+        .Dismiss { key } => s.notices.retain { n => n.key != key }
+        .Shelve { shelf } => { s.shelf = shelf; s.space = ""; refresh(mut s)? }
+        .Space { sid } => { s.space = sid.clone(); s.shelf = .Recent; refresh(mut s)? }
+        .Search { text } => s.search = text.clone()
+        .Make { template } => {
+            let all = templates()
+            let b = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: s.space.clone(), name: if template == 0 { "" } else { all[template].name.clone() } })?
+            let c = from_template(template, s.today())
+            c.board_sid = sid_of(b.sid)
+            if !is_nothing(c) { let _ = whiteboard.canvas.CanvasApi.canvas_change(c)? }
+            enter(mut s, sid_of(b.sid), mut cmds)?
+        }
+        .Open { sid } => enter(mut s, sid, mut cmds)?
+        .Star { sid } => { let _ = whiteboard.board.BoardApi.board_star(sid)?; refresh(mut s)? }
+        .CopyBoard { sid } => { let b = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: "", from_sid: sid.clone() })?; refresh(mut s)?; notify(mut s, "Copied", "It is called ${b.name}", .Success, mut cmds) }
+        .Trash { sid } => { let b = whiteboard.board.BoardApi.board_trash(sid)?; refresh(mut s)?; notify(mut s, "${b.name} is in the trash", "It can be restored from there", .Default, mut cmds) }
+        .Restore { sid } => { let _ = whiteboard.board.BoardApi.board_restore(sid)?; refresh(mut s)? }
+        .AskPurge { sid } => s.purging = sid.clone()
+        .KeepIt => s.purging = ""
+        .Purge => { let sid = s.purging.clone(); s.purging = ""; let _ = whiteboard.board.BoardApi.board_purge(sid)?; refresh(mut s)? }
+        .Leave => {
+            written(mut s)?
+            let sid = s.board_sid()
+            s.turn += 1
+            s.page = .Home
+            s.board = .None
+            s.slide = .None
+            refresh(mut s)?
+            // Last: when this fails one has left all the same.
+            if sid != "" { let _ = whiteboard.session.SessionApi.presence_leave(whiteboard.session.PresenceLeave { board_sid: sid, client: s.client.clone() })? }
+        }
+        .Point { event } => point(mut s, event, mut cmds)?
+        .Pick { tool } => { written(mut s)?; take(mut s, tool) }
+        .PickShape { shape } => { s.shape = shape; take(mut s, .Shape); if s.sel.len() > 0 && (s.items.any() { i => i.kind == .Shape && s.sel.contains(sid_of(i.sid)) }) { change_selected(mut s) { i => if i.kind == .Shape { i.shape = shape } }?; s.tool = .Select } }
+        .PickEmoji { text } => { s.emoji = text.clone(); take(mut s, .Emoji) }
+        .Pop { pop } => { s.pop = if s.pop == pop { .None } else { pop }; s.menu = .None }
+        .Do { act } => { s.menu = .None; if act != .Edit { written(mut s)? }; act_on(mut s, act, mut cmds)? }
+        .Paint { pop, color } => { paint_selected(mut s, pop, color)?; s.pop = .None }
+        .Write { change } => if s.writing.take() is .Some(w) { let _ = w.area.apply(change); s.writing = .Some(move w) }
+        .WriteLine { text } => if s.writing.take() is .Some(w) { w.line = text.clone(); s.writing = .Some(move w) }
+        .Written => written(mut s)?
+        .Unwritten => s.writing = .None
+        .Rename => if s.board is .Some(b) { let name = b.name.clone(); s.writing = .Some(Writing { sid: "", field: .Name, area: hero.TextAreaState.new(""), line: move name, at: Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }
+        .Show { panel } => { s.panel = if s.panel == panel { .None } else { panel }; look_at_panel(mut s)? }
+        .Say { text } => s.say = text.clone()
+        .Said => said(mut s)?
+        .Settle { sid, done } => { let _ = whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: sid.clone(), resolved: .Some(done) })?; hear(mut s)? }
+        .Unsay { sid } => { let _ = whiteboard.talk.TalkApi.comment_remove(sid)?; hear(mut s)? }
+        .GoTo { x, y } => { let room = s.room; settle_view(mut s, room); s.cam.x = x - s.room.w.to_f64() / s.cam.zoom / 2.0; s.cam.y = y - s.room.h.to_f64() / s.cam.zoom / 2.0 }
+        .Vote => if s.open_vote() is .Some(o) && s.sel.len() == 1 {
+            let (here, all): (u32, u32) = (0, 0)
+            let me = if s.me is .Some(m) { sid_of(m.sid) } else { "" }
+            for b in o.ballots { if b.user_sid == me { all += b.count; if b.item_sid == s.sel[0] { here += b.count } } }
+            let _ = whiteboard.talk.TalkApi.vote_cast(whiteboard.talk.VoteCast { vote_sid: sid_of(o.sid), item_sid: s.sel[0].clone(), count: if all >= o.votes_each { 0 } else { here + 1 } })?
+            hear(mut s)?
+        }
+        .React => if s.sel.len() == 1 { let _ = whiteboard.talk.TalkApi.reaction_toggle(whiteboard.talk.ReactionToggle { item_sid: s.sel[0].clone(), emoji: s.emoji.clone() })?; hear(mut s)? }
+        .VoteStart => { let _ = whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: s.board_sid(), title: "" })?; hear(mut s)?; s.pop = .None; notify(mut s, "The vote is open", "Select an item and press the thumb to vote for it. Each has 5 votes", .Accent, mut cmds) }
+        .VoteStop => if s.open_vote() is .Some(v) { let _ = whiteboard.talk.TalkApi.vote_close(sid_of(v.sid))?; hear(mut s)?; s.pop = .None }
+        .Timer { seconds } => { s.timer = whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: s.board_sid(), seconds })?; s.pop = .None }
+        .TimerStop => { s.timer = whiteboard.session.SessionApi.timer_stop(s.board_sid())?; s.pop = .None }
+        .SaveVersion => { let v = whiteboard.session.SessionApi.version_save(whiteboard.session.VersionSave { board_sid: s.board_sid() })?; look_at_panel(mut s)?; notify(mut s, "Saved", "${v.name}, with ${v.items} items", .Success, mut cmds) }
+        .BringBack { sid } => { let _ = whiteboard.session.SessionApi.version_restore(sid)?; s.undo = []; s.redo = []; load(mut s, s.board_sid())?; look_at_panel(mut s)? }
+        .LinkMake { role } => { let _ = whiteboard.share.ShareApi.link_make(whiteboard.share.LinkMake { board_sid: s.board_sid(), role })?; look_at_panel(mut s)? }
+        .LinkDrop { sid } => { let _ = whiteboard.share.ShareApi.link_remove(sid)?; look_at_panel(mut s)? }
+        .Present => { written(mut s)?; s.sel = []; s.sel_lines = []; if s.slides().len() == 0 { notify(mut s, "There is nothing to present", "Each frame is a slide. Draw one with F", .Default, mut cmds) } else { s.slide = .Some(0); show_slide(mut s) } }
+        .Slide { by } => step_slide(mut s, by)
+    }
+    // The tick that hears from the others comes while one types: it leaves the focus where it is.
+    if s.page != .Board || msg is .Tick | .Dismiss { .. } { return }
+    let to = board_id()
+    if s.writing is .Some(w) { to = if w.field == .Text { area_id() } else if w.field == .Name { name_id() } else { line_id() } }
+    else if msg is .Say { .. } | .Said || (s.panel == .Comments && (msg is .Show { .. } || s.say_at is .Some(_))) { to = say_id() }
+    cmds.focus(to)
+}
+
+pub fn name_id() -> ui.Id { ui.key("root").child("board").child("top").child("left").child("name").child("edit") }
+pub fn say_id() -> ui.Id { ui.key("root").child("board").child("side").child("panel").child("say").child("text").child("edit") }
+
+pub fn State.board_sid(s: State) -> str { if s.board is .Some(b) { sid_of(b.sid) } else { "" } }
+
+/// A line in the corner that goes away by itself.
+pub fn notify(mut s: State, title: str, detail: str, color: hero.core.Color, mut cmds: ui.Cmds<Msg>) {
+    s.notice += 1
+    let key = "notice${s.notice}"
+    if s.notices.len() > 2 { s.notices = [s.notices[1].clone(), s.notices[2].clone()] }
+    s.notices.push(hero.Toast { key: key.clone(), title: title.clone(), detail: detail.clone(), color })
+    cmds.after(std.time.millis(5000), .Dismiss { key })
+}
+
+// ── reading ─────────────────────────────────────────────────────────────────
+
+/// The most boards of which the page reads what is on them: each is a call.
+priv const PICTURES: u64 = 24
+
+priv fn refresh(mut s: State) needs { All } fails { rpcbin.Fault } {
+    if s.me is .None { s.me = .Some(whiteboard.users.UsersApi.me()?) }
+    s.spaces = whiteboard.board.BoardApi.workspaces()?
+    s.boards = whiteboard.board.BoardApi.boards("")?
+    s.trash = whiteboard.board.BoardApi.trash()?
+    let n: u64 = 0
+    for b in s.boards {
+        if n >= PICTURES { break }
+        n += 1
+        let sid = sid_of(b.sid)
+        if s.small.get_view(sid) is .Some(old) { if old.0 == b.revision { continue } }
+        let c = whiteboard.canvas.CanvasApi.canvas_open(sid)?
+        s.small.insert(sid.clone(), (b.revision, c.items.clone()))
+    }
+}
+
+priv fn enter(mut s: State, sid: str, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    s.tool = .Select
+    s.board = .Some(whiteboard.board.BoardApi.board_open(sid)?)
+    s.sel = []; s.sel_lines = []; s.part = ""; s.undo = []; s.redo = []; s.writing = .None; s.grip = .None; s.pop = .None; s.menu = .None; s.panel = .None; s.slide = .None; s.say_at = .None; s.before = []; s.before_lines = []
+    s.tool = .Select
+    s.fit = true
+    load(mut s, sid)?
+    s.page = .Board
+    hear(mut s)?
+    s.turn += 1
+    cmds.after(std.time.millis(TICK_MS), .Tick { turn: s.turn })
+}
+
+priv fn load(mut s: State, sid: str) needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    let c = whiteboard.canvas.CanvasApi.canvas_open(sid)?
+    s.items = []
+    s.lines = []
+    take_in(mut s.items, mut s.lines, c.items, c.connectors)
+    s.revision = c.revision
+    keep_selected(mut s)
+}
+
+priv fn hear(mut s: State) needs { All } fails { rpcbin.Fault } {
+    let sid = s.board_sid()
+    s.talk = whiteboard.talk.TalkApi.talk_open(sid)?
+    s.people = whiteboard.users.UsersApi.people(sid)?
+    s.timer = whiteboard.session.SessionApi.timer_get(sid)?
+}
+
+/// What others did, and where they are. While the hand holds something it waits.
+priv fn listen(mut s: State) needs { All } fails { rpcbin.Fault } {
+    let sid = s.board_sid()
+    let m = s.cam.sees(s.room).middle()
+    let all = whiteboard.session.SessionApi.presence_say(whiteboard.session.PresenceSay { board_sid: sid.clone(), client: s.client.clone(), x: s.pointer.x, y: s.pointer.y, view_x: m.x, view_y: m.y, zoom: s.cam.zoom, selected: s.sel.clone(), presenting: s.slide is .Some(_) })?
+    s.there = [p.clone() for p in all if p.client != s.client]
+    if s.grip is .None && s.writing is .None { catch_up(mut s)? }
+    s.ticks += 1
+    if s.ticks % 5 == 0 { hear(mut s)? }
+}
+
+priv fn catch_up(mut s: State) needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    let c = whiteboard.canvas.CanvasApi.canvas_since(whiteboard.canvas.Since { board_sid: s.board_sid(), revision: s.revision })?
+    if c.revision == s.revision { return }
+    take_in(mut s.items, mut s.lines, c.items, c.connectors)
+    s.revision = c.revision
+    keep_selected(mut s)
+}
+
+priv fn keep_selected(mut s: State) {
+    s.sel = [x.clone() for x in s.sel if s.item_at(x) is .Some(_)]
+    s.sel_lines = [x.clone() for x in s.sel_lines if s.line_at(x) is .Some(_)]
+}
+
+priv fn look_at_panel(mut s: State) needs { All } fails { rpcbin.Fault } {
+    match s.panel {
+        .Versions => s.versions = whiteboard.session.SessionApi.versions(s.board_sid())?
+        .Share => s.links = whiteboard.share.ShareApi.links(s.board_sid())?
+        .Comments => hear(mut s)?
+        _ => ()
+    }
+}
+
+// ── changing ────────────────────────────────────────────────────────────────
+
+/// Asks for a step, and takes what came of it in the copies. The way back is kept, unless this is one.
+pub fn ask(mut s: State, move c: whiteboard.canvas.Change, items: Vec<whiteboard.canvas.Item>, lines: Vec<whiteboard.canvas.Connector>) -> (whiteboard.canvas.Changed, whiteboard.canvas.Change) needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    c.board_sid = s.board_sid()
+    c.client = s.client.clone()
+    let did = whiteboard.canvas.CanvasApi.canvas_change(c)?
+    let back = opposite(c, items, lines, did)
+    take_in(mut s.items, mut s.lines, did.items, did.connectors)
+    s.items.retain { i => !did.removed_items.contains(sid_of(i.sid)) }
+    s.lines.retain { l => !did.removed_connectors.contains(sid_of(l.sid)) }
+    // When others did something in between, the next look brings it.
+    if did.revision == s.revision + 1 { s.revision = did.revision }
+    keep_selected(mut s)
+    (did, back)
+}
+
+pub fn commit(mut s: State, move c: whiteboard.canvas.Change, items: Vec<whiteboard.canvas.Item>, lines: Vec<whiteboard.canvas.Connector>) -> whiteboard.canvas.Changed needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    let (did, back) = ask(mut s, move c, items, lines)?
+    s.undo.push(move back)
+    if s.undo.len() > UNDO_STEPS { s.undo = s.undo.slice(1, s.undo.len()) }
+    s.redo = []
+    did
+}
+
+/// Remembers how things are, before the hand or a button changes the copies.
+pub fn begin(mut s: State, items: Vec<str>, lines: Vec<str>) {
+    s.before = [i.clone() for i in s.items if items.contains(sid_of(i.sid))]
+    s.before_lines = [l.clone() for l in s.lines if lines.contains(sid_of(l.sid))]
+}
+
+/// Asks for what became different since `begin`. When it is refused all is as it was.
+pub fn settle(mut s: State) needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    let items = std.mem.take(mut s.before)
+    let lines = std.mem.take(mut s.before_lines)
+    let c = whiteboard.canvas.Change { board_sid: "" }
+    for b in items { if s.item_at(sid_of(b.sid)) is .Some(k) { if item_edit(b, s.items[k]) is .Some(e) { c.edit_items.push(e.clone()) } } }
+    for b in lines { if s.line_at(sid_of(b.sid)) is .Some(k) { if line_edit(b, s.lines[k]) is .Some(e) { c.edit_connectors.push(e.clone()) } } }
+    if is_nothing(c) { return }
+    match move try commit(mut s, move c, items, lines) { .Ok(_) => (), .Err(e) => { take_in(mut s.items, mut s.lines, items, lines); fail e.clone() } }
+}
+
+/// Puts the copies back as they were at `begin`.
+pub fn forget(mut s: State) {
+    let items = std.mem.take(mut s.before)
+    let lines = std.mem.take(mut s.before_lines)
+    take_in(mut s.items, mut s.lines, items, lines)
+}
+
+pub fn change_selected(mut s: State, how: (mut whiteboard.canvas.Item) -> ()) needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    let sids = s.sel.clone()
+    begin(mut s, sids, [])
+    for n in 0..s.items.len() { if sids.contains(sid_of(s.items[n].sid)) { how(mut s.items[n]) } }
+    settle(mut s)?
+}
+
+pub fn change_lines(mut s: State, how: (mut whiteboard.canvas.Connector) -> ()) needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    let sids = s.sel_lines.clone()
+    begin(mut s, [], sids)
+    for n in 0..s.lines.len() { if sids.contains(sid_of(s.lines[n].sid)) { how(mut s.lines[n]) } }
+    settle(mut s)?
+}
+
+/// Puts new items on the board, and selects them.
+pub fn add(mut s: State, move items: Vec<whiteboard.canvas.Item>, move lines: Vec<whiteboard.canvas.Connector>) -> Vec<str> needs { whiteboard.canvas.CanvasApi } fails { rpcbin.Fault } {
+    let (n, m) = (items.len(), lines.len())
+    let did = commit(mut s, whiteboard.canvas.Change { board_sid: "", add_items: move items, add_connectors: move lines }, [], [])?
+    s.sel = [sid_of(did.items[i].sid) for i in 0..n]
+    s.sel_lines = if n == 0 { [sid_of(did.connectors[i].sid) for i in 0..m] } else { [] }
+    s.part = ""
+    s.sel.clone()
+}
+
+priv fn paint_selected(mut s: State, pop: Pop, color: str) needs { All } fails { rpcbin.Fault } {
+    match pop {
+        .Color => { if s.tool == .Sticky { s.paper = color.clone() } else { s.pen = color.clone() } }
+        .Fill => {
+            change_selected(mut s) { i => i.look.fill = color.clone() }?
+            if s.one() is .Some(n) && s.items[n].kind == .Sticky { s.paper = color.clone() }
+        }
+        .Edge => { change_selected(mut s) { i => i.look.stroke = color.clone() }?; if s.sel_lines.len() > 0 { change_lines(mut s) { l => l.stroke = color.clone() }? } }
+        .Ink => change_selected(mut s) { i => i.look.text_color = color.clone() }?
+        _ => ()
+    }
+}
+
+// ── typing ──────────────────────────────────────────────────────────────────
+
+/// Opens the field for what is under a point of an item, or for the item itself.
+pub fn write_in(mut s: State, n: u64, p: Option<Spot>) needs { All } {
+    let i = s.items[n].clone()
+    let sid = sid_of(i.sid)
+    if i.locked { return }
+    let a = area_of(i.place)
+    let open: Option<(Field, str, str, Area)> = .None
+    if i.kind == .Kanban || i.kind == .Mindmap || i.kind == .Calendar {
+        let part = if p is .Some(q) { part_at(i, q, s.today()) } else { let id = s.part.clone(); let f: Option<Part> = .None; for x in parts_of(i, s.today()) { if x.id == id && id != "" && x.kind != .Fold { f = .Some(x.clone()) } }; f }
+        if part is .Some(x) {
+            open = match x.kind {
+                .Title => .Some((.Title, "", i.text.clone(), x.at))
+                .Column => { let t = ""; if i.kanban is .Some(k) { t = k.columns[x.index].title.clone() }; .Some((.Column, x.id.clone(), t, Area { h: 36.0, ..x.at })) }
+                .Card => { let t = ""; if i.kanban is .Some(k) { for c in k.columns { for d in c.cards { if d.id == x.id { t = d.title.clone() } } } }; .Some((.Card, x.id.clone(), t, x.at)) }
+                .Node => { let t = ""; if i.mindmap is .Some(m) { t = m.nodes[x.index].text.clone() }; s.part = x.id.clone(); .Some((.Node, x.id.clone(), t, x.at)) }
+                .Day => .Some((.Event, x.id.clone(), "", x.at))
+                .Event => { let t = ""; if i.calendar is .Some(c) { t = c.events[x.index].title.clone() }; .Some((.Event, x.id.clone(), t, x.at)) }
+                _ => .None
+            }
+        }
+    } else if i.kind == .Frame { open = .Some((.Title, "", i.text.clone(), Area { x: a.x, y: a.y - 34.0 / s.cam.zoom, w: std.f64.max(a.w * 0.6, 160.0 / s.cam.zoom), h: 30.0 / s.cam.zoom })) }
+    else if i.kind == .Webpage { open = .Some((.Title, "", i.link.clone(), a)) }
+    else if i.kind != .Drawing && i.kind != .Image && i.kind != .Emoji { open = .Some((.Text, "", i.text.clone(), a)) }
+    let .Some((field, part, text, at_)) = open.clone() else { return }
+    s.sel = [sid.clone()]
+    s.sel_lines = []
+    s.pop = .None
+    s.writing = .Some(Writing { sid, field, part, area: hero.TextAreaState.new(if field == .Text { text.clone() } else { "" }), line: if field == .Text { "" } else { text.clone() }, at: at_ })
+}
+
+pub fn write_label(mut s: State, n: u64) {
+    let p = halfway(s.line_route(s.lines[n]))
+    let sid = sid_of(s.lines[n].sid)
+    s.sel = []
+    s.sel_lines = [sid.clone()]
+    let k = s.cam.zoom
+    s.writing = .Some(Writing { sid, field: .Label, area: hero.TextAreaState.new(""), line: s.lines[n].label.clone(), at: Area { x: p.x - 80.0 / k, y: p.y - 17.0 / k, w: 160.0 / k, h: 34.0 / k } })
+}
+
+/// Closes the field and keeps what was typed.
+pub fn written(mut s: State) needs { All } fails { rpcbin.Fault } {
+    let .Some(w) = s.writing.take() else { return }
+    let text = if w.field == .Text { w.area.value().to_owned() } else { std.text.trim(w.line) }
+    if w.field == .Name {
+        if text != "" { s.board = .Some(whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: s.board_sid(), name: .Some(text) })?) }
+        return
+    }
+    if w.field == .Label {
+        s.sel_lines = [w.sid.clone()]
+        change_lines(mut s) { l => l.label = text.clone() }?
+        return
+    }
+    let .Some(n) = s.item_at(w.sid) else { return }
+    // An empty text is nothing that one can see or take.
+    if w.field == .Text && s.items[n].kind == .Text && std.text.trim(text) == "" {
+        let _ = commit(mut s, whiteboard.canvas.Change { board_sid: "", remove_items: [w.sid.clone()] }, s.items.clone(), s.lines.clone())?
+        return
+    }
+    begin(mut s, [w.sid.clone()], [])
+    set_text(mut s.items[n], w.field, w.part, text)
+    settle(mut s)?
+}
+
+pub fn set_text(mut i: whiteboard.canvas.Item, field: Field, part: str, text: str) {
+    match field {
+        .Text => i.text = text.clone()
+        .Title => if i.kind == .Webpage { i.link = text.clone() } else { i.text = text.clone() }
+        .Column => if i.kanban.take() is .Some(k) { for c in 0..k.columns.len() { if k.columns[c].id == part { k.columns[c].title = text.clone() } }; i.kanban = .Some(move k) }
+        .Card => if i.kanban.take() is .Some(k) {
+            for c in 0..k.columns.len() {
+                for d in 0..k.columns[c].cards.len() { if k.columns[c].cards[d].id == part { k.columns[c].cards[d].title = text.clone() } }
+                // A card without words was not meant.
+                k.columns[c].cards.retain { d => d.title != "" }
+            }
+            i.kanban = .Some(move k)
+        }
+        .Node => if i.mindmap.take() is .Some(m) { for c in 0..m.nodes.len() { if m.nodes[c].id == part { m.nodes[c].text = text.clone() } }; i.mindmap = .Some(move m) }
+        .Event => if i.calendar.take() is .Some(c) {
+            if day_of(part) is .Some(_) { if text != "" { c.events.push(whiteboard.canvas.CalendarEvent { id: "", date: part.clone(), title: text.clone(), color: "#3b82f6" }) } }
+            else { for e in 0..c.events.len() { if c.events[e].id == part { c.events[e].title = text.clone() } }; c.events.retain { e => e.title != "" } }
+            i.calendar = .Some(move c)
+        }
+        _ => ()
+    }
+}
+
+priv fn said(mut s: State) needs { All } fails { rpcbin.Fault } {
+    let text = std.text.trim(s.say)
+    if text == "" { return }
+    let (item, at_) = if s.say_at is .Some((i, p)) { (i.clone(), p) } else { (if s.sel.len() == 1 { s.sel[0].clone() } else { "" }, s.cam.sees(s.room).middle()) }
+    let _ = whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: s.board_sid(), item_sid: item.clone(), parent_sid: "", x: at_.x, y: at_.y, text })?
+    s.say = ""
+    s.say_at = .None
+    hear(mut s)?
+}
+
+// ── presenting ──────────────────────────────────────────────────────────────
+
+priv fn show_slide(mut s: State) {
+    let all = s.slides()
+    let .Some(n) = s.slide else { return }
+    if all.len() == 0 { s.slide = .None; return }
+    let k = std.num.min(n, all.len() - 1)
+    s.slide = .Some(k)
+    s.cam = fitted(area_of(s.items[all[k]].place), s.room, 24.0, 6.0)
+    s.fit = false
+}
+
+pub fn step_slide(mut s: State, by: i64) {
+    let .Some(n) = s.slide else { return }
+    if by == 0 { s.slide = .None; s.fit = true; return }
+    let k = n.to_i64() + by
+    if k < 0 || k >= s.slides().len().to_i64() { return }
+    s.slide = .Some(k.to_u64())
+    show_slide(mut s)
+}
+
+/// From now on the camera stays where it is.
+pub fn settle_view(mut s: State, room: ui.Size) {
+    let was = s.room
+    s.room = room
+    if s.fit { s.cam = s.camera(room); s.fit = false }
+    if s.slide is .Some(_) && (was.w != room.w || was.h != room.h) { show_slide(mut s) }
+}

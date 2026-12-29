@@ -1,0 +1,124 @@
+/// All boards: what one worked on last, what has a star, templates and the trash.
+namespace whiteboard_app
+
+priv const CARD_W: f32 = 236.0
+
+pub fn home(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.row("home", ui.Box { h: .Fill }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed(216.0), h: .Fill, gap: 4.0, pad: sides(12.0, 18.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)) }) }) { mut v =>
+            v.row("logo", ui.Box { gap: 10.0, align: .Center, pad: sides(6.0, 0.0) }) { mut v => hero.hero_icon(mut v, "mark", .SquarePen, 22.0, t.accent, ""); hero.text(mut v, "name", "Whiteboard", t, hero.Text { size: 17.0, face: ui.FACE_BOLD, width: .Fill }) }
+            v.spacer("a", .Hug, .Fixed(14.0))
+            for (shelf, icon, label) in [(Shelf.Recent, hero.theme.IconName.Clock, "Recent"), (.Starred, .Star, "Starred"), (.Templates, .LayoutGrid, "Templates"), (.Trash, .Trash2, "Trash")] { place(mut v, label, icon, label, s.shelf == shelf && s.space == "", t, .Shelve { shelf }) }
+            if s.spaces.len() > 1 {
+                v.spacer("b", .Hug, .Fixed(14.0))
+                v.row("spaces", ui.Box { pad: sides(10.0, 4.0) }) { mut v => quiet(mut v, "text", "Workspaces", t) }
+                for x in s.spaces { let sid = sid_of(x.sid); place(mut v, sid, .Folder, x.name, s.space == sid, t, .Space { sid: sid.clone() }) }
+            }
+            v.spacer("space", .Fill, .Fill)
+            place(mut v, "shade", if t.is_dark() { .Sun } else { .Moon }, if t.is_dark() { "Light" } else { "Dark" }, false, t, .Shade)
+        }
+        v.scroll("page", ui.Box { h: .Fill, gap: 18.0, pad: all(28.0) }) { mut v =>
+            v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                let title = match s.shelf { .Recent => "Boards", .Starred => "Starred", .Templates => "Templates", .Trash => "Trash" }
+                for x in s.spaces { if s.space != "" && sid_of(x.sid) == s.space { title = x.name.clone() } }
+                hero.text(mut v, "title", title, t, hero.Text { size: 26.0, face: ui.FACE_BOLD, width: .Fill })
+                hero.search_field(mut v, "find", "Find a board", s.search, t, hero.Input { width: .Fixed(240.0) }) { move text => .Search { text: move text } }
+                hero.button(mut v, "new", "New board", t, hero.Button { icon: .Some(.Plus) }, .Make { template: 0 })
+            }
+            let cols = std.num.max(((v.width() - 216.0 - 56.0 + 16.0) / (CARD_W + 16.0)).to_i64(), 1).to_u64()
+            if s.shelf is .Recent | .Templates && s.search == "" { starts(s, cols, mut v) }
+            if s.shelf != .Templates {
+                let word = s.search.lower()
+                let list: Vec<whiteboard.board.Board> = [b.clone() for b in if s.shelf == .Trash { s.trash } else { s.boards } if b.name.lower().contains(word) && (s.shelf != .Starred || s.starred(b)) && (s.space == "" || b.workspace_sid == s.space)]
+                if list.len() == 0 { hero.empty_state(mut v, "none", t, hero.EmptyState { title: match s.shelf { .Trash => "The trash is empty", .Starred => "No board has a star yet", _ => "No board here yet" }, description: if s.shelf == .Recent { "Begin with an empty one, or with one of the above." } else { "" }, icon: .Some(.LayoutGrid) }) { _ => () } }
+                let y: u64 = 0
+                while y * cols < list.len() { v.row_at("boards", y, ui.Box { gap: 16.0 }) { mut v => for n in y * cols..std.num.min(list.len(), (y + 1) * cols) { one_board(s, list[n], mut v) } }; y += 1 }
+            }
+        }
+    }
+    if s.purging != "" {
+        let name = ""
+        for b in s.trash { if sid_of(b.sid) == s.purging { name = b.name.clone() } }
+        hero.alert_dialog(mut v, "sure", t, hero.AlertDialog { title: "Delete $name for good?", detail: "All that is on it goes with it. This cannot be undone.", confirm: "Delete" }, .KeepIt, .Purge)
+    }
+}
+
+priv fn place(mut v: ui.View<Msg>, key: str, icon: hero.theme.IconName, label: str, here: bool, t: hero.theme.Theme, move press: Msg) {
+    let look = v.style(ui.Style { bg: .Some(if here { hero.ink(t.soft(.Accent, false)) } else { ui.Color.clear() }), hover_bg: .Some(hero.ink(if here { t.soft(.Accent, true) } else { t.surface_hover() })), radius: 10.0 })
+    v.row(key, ui.Box { h: .Fixed(38.0), gap: 12.0, align: .Center, pad: sides(11.0, 0.0), style: look }) { mut v =>
+        let tint = if here { t.soft_foreground(.Accent) } else { t.muted }
+        hero.hero_icon(mut v, "icon", icon, 17.0, tint, "")
+        hero.text(mut v, "label", label, t, hero.Text { size: 14.0, face: ui.FACE_MEDIUM, color: if here { .Some(tint) } else { .None }, width: .Fill })
+    }
+    v.on_click(move press)
+    v.describe_click_label(label)
+}
+
+/// What a new board can begin with.
+priv fn starts(s: State, cols: u64, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let list = templates()
+    let y: u64 = 0
+    while y * cols < list.len() {
+        v.row_at("starts", y, ui.Box { gap: 16.0 }) { mut v => for n in y * cols..std.num.min(list.len(), (y + 1) * cols) {
+            let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface)), hover_bg: .Some(hero.ink(t.surface_hover())), border: .Some(hero.ink(t.border)), hover_border: .Some(hero.ink(t.accent)), border_w: 1.0, radius: 14.0 })
+            v.row("start$n", ui.Box { w: .Fixed(CARD_W), h: .Fixed(68.0), gap: 12.0, align: .Center, pad: sides(14.0, 0.0), style: look }) { mut v =>
+                v.row("badge", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.soft(.Accent, false))), radius: 11.0 }) }) { mut v => hero.hero_icon(mut v, "icon", list[n].icon, 19.0, t.soft_foreground(.Accent), "") }
+                v.col("words", ui.Box { gap: 3.0 }) { mut v => hero.text(mut v, "name", list[n].name, t, hero.Text { size: 14.0, face: ui.FACE_MEDIUM, width: .Fill }); hero.text(mut v, "about", list[n].about, t, hero.Text { size: 11.5, muted: true, width: .Fill }) }
+            }
+            v.on_click(.Make { template: n })
+            v.describe_click_label("Start with ${list[n].name}")
+        } }
+        y += 1
+    }
+}
+
+/// A board with a small picture of what is on it.
+priv fn one_board(s: State, b: whiteboard.board.Board, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let sid = sid_of(b.sid)
+    let gone = s.shelf == .Trash
+    let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), hover_border: .Some(hero.ink(t.accent)), border_w: 1.0, radius: 14.0, clip_children: true })
+    v.col("b$sid", ui.Box { w: .Fixed(CARD_W), style: look }) { mut v =>
+        v.stack("picture", ui.Box { h: .Fixed(136.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), clip_children: true }) }) { mut v =>
+            if !gone { v.button_box("open", "Open ${b.name}", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) }), .Open { sid: sid.clone() }) }
+            if s.small.get_view(sid) is .Some(x) { v.canvas_static("small", ui.Size { w: CARD_W, h: 136.0 }) { mut g => picture(x.1, t, mut g) } }
+        }
+        v.row("foot", ui.Box { h: .Fixed(54.0), gap: 0.0, align: .Center, pad: ui.Insets { left: 14.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("words", ui.Box { gap: 3.0 }) { mut v => hero.text(mut v, "name", short(b.name, if gone { 16 } else { 13 }), t, hero.Text { size: 14.0, face: ui.FACE_MEDIUM, width: .Fill }); hero.text(mut v, "when", ago(s.now - b.changed_at.to_i64()), t, hero.Text { size: 11.5, muted: true, width: .Fill }) }
+            if gone { knob(mut v, "back", .RotateCcw, "Restore ${b.name}", false, t, .Restore { sid: sid.clone() }); knob(mut v, "purge", .Trash2, "Delete ${b.name} for good", false, t, .AskPurge { sid: sid.clone() }) }
+            else { knob(mut v, "star", .Star, "Star ${b.name}", s.starred(b), t, .Star { sid: sid.clone() }); knob(mut v, "copy", .Copy, "Copy ${b.name}", false, t, .CopyBoard { sid: sid.clone() }); knob(mut v, "trash", .Trash2, "Trash ${b.name}", false, t, .Trash { sid: sid.clone() }) }
+        }
+    }
+}
+
+/// At most `n` signs, on one line.
+pub fn short(text: str, n: u64) -> str {
+    let out = ""
+    let k: u64 = 0
+    for c in text.chars() { if k >= n { out.push("…"); return out }; out.push_char(c); k += 1 }
+    out
+}
+
+/// What is on a board as bars of color: a canvas goes along when the page scrolls.
+priv fn picture(items: Vec<whiteboard.canvas.Item>, t: hero.theme.Theme, mut g: ui.canvas.Ctx) {
+    let whole: Option<Area> = .None
+    for i in items { let b = bounds(i.place); whole = .Some(if whole is .Some(a) { a.with(b) } else { b }) }
+    let .Some(a) = whole else { return }
+    let k = std.f64.min(1.0, std.f64.min((CARD_W - 28.0).to_f64() / std.f64.max(a.w, 1.0), 108.0 / std.f64.max(a.h, 1.0)))
+    let m = a.middle()
+    let c = Camera { x: m.x - CARD_W.to_f64() / k / 2.0, y: m.y - 68.0 / k, zoom: k }
+    let n: u64 = 0
+    for i in items {
+        if n >= 60 { return }
+        n += 1
+        let r = c.rect(bounds(i.place))
+        let (w, h) = (std.f32.max(r.w, 2.0), std.f32.max(r.h, 2.0))
+        let ink = match i.kind { .Frame => hero.ink(t.surface), .Kanban | .Calendar | .Document | .Webpage | .Image => hero.ink(t.default), .Mindmap => ink_of("#8b5cf6", hero.ink(t.accent), 0.5), .Text | .Emoji => hero.ink(t.muted).scale_alpha(0.5), .Drawing => ink_of(i.look.stroke, hero.ink(t.muted), 0.35), _ => ink_of(i.look.fill, hero.ink(t.default), 1.0) }
+        let (p, q, u, d) = (ui.canvas.Pt { x: r.x, y: r.y }, ui.canvas.Pt { x: r.x + w, y: r.y }, ui.canvas.Pt { x: r.x + w, y: r.y + h }, ui.canvas.Pt { x: r.x, y: r.y + h })
+        g.tri_solid(p, q, u, ink, ui.engine.TRI_SHARP_CA)
+        g.tri_solid(p, u, d, ink, ui.engine.TRI_SHARP_AB)
+        if i.kind is .Frame { let st = ui.canvas.StrokeStyle { width: 1.0, ink: hero.ink(t.border) }; g.line(p, q, st); g.line(q, u, st); g.line(u, d, st); g.line(d, p, st) }
+    }
+}

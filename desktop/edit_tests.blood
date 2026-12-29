@@ -2,8 +2,8 @@
 namespace whiteboard_app
 
 priv fn note(sid: str, text: str) -> whiteboard.canvas.Item { whiteboard.canvas.Item { board_sid: "b", kind: .Sticky, sid: .Some(sid.clone()), text: text.clone(), place: whiteboard.canvas.Place { width: 100.0, height: 100.0 }, look: whiteboard.canvas.Look {} } }
-priv fn card(id: str) -> whiteboard.canvas.KanbanCard { whiteboard.canvas.KanbanCard { id: id.clone(), title: id.clone() } }
-priv fn work_board() -> whiteboard.canvas.Kanban { whiteboard.canvas.Kanban { columns: [whiteboard.canvas.KanbanColumn { id: "a", cards: [card("1"), card("2"), card("3")] }, whiteboard.canvas.KanbanColumn { id: "b", cards: [card("4")] }] } }
+priv fn slip(id: str) -> whiteboard.canvas.KanbanCard { whiteboard.canvas.KanbanCard { id: id.clone(), title: id.clone() } }
+priv fn work_board() -> whiteboard.canvas.Kanban { whiteboard.canvas.Kanban { columns: [whiteboard.canvas.KanbanColumn { id: "a", cards: [slip("1"), slip("2"), slip("3")] }, whiteboard.canvas.KanbanColumn { id: "b", cards: [slip("4")] }] } }
 priv fn order(k: whiteboard.canvas.Kanban) -> str { std.text.join([std.text.join([c.id.clone() for c in x.cards], "") for x in k.columns], "|") }
 
 test "an edit asks only for what changed, and nothing when nothing did" {

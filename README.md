@@ -21,4 +21,6 @@ It needs Blood 0.0.25, and `blood_lib` and `blood_oschema` beside this repo. `ma
 
 `server/gen/` and `lib/` are not in Git: `make gen` and `make libs` bring them.
 
-**Not here yet:** the window (`desktop/`, `make app`), and the intents of the methods.
+**The window** is in [`desktop/`](desktop/README.md): `make app-run` opens it, `make app-test` tries it.
+
+**Not here yet:** the intents of the methods.

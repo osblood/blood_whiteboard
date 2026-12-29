@@ -57,6 +57,9 @@ pub enum Msg {
     Settle { sid: str, done: bool }
     Unsay { sid: str }
     GoTo { x: f64, y: f64 }
+    /// One vote more of mine for what is selected; after the last one none.
+    Vote
+    React
     VoteStart
     VoteStop
     Timer { seconds: u32 }
@@ -160,6 +163,9 @@ pub struct State {
     pub say_at: Option<(str, Spot)> = .None
     /// The slide that is shown, from 0; `none` when it is no presentation.
     pub slide: Option<u64> = .None
+    /// An export that waits to be written to a file.
+    pub file: Option<str> = .None
+    pub home: str = ""
     pub turn: u64 = 0
     pub ticks: u64 = 0
 }
@@ -245,7 +251,7 @@ pub fn State.open_vote(s: State) -> Option<whiteboard.talk.Vote> { for v in s.ta
 
 /// The field that is typed in gets the keys, and else the board.
 pub fn board_id() -> ui.Id { ui.key("root").child("board").child("canvas") }
-pub fn area_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("area").child("edit") }
+pub fn area_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("area") }
 pub fn line_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("line").child("edit") }
 
 pub const PAPERS: [str; 10] = ["#fff3a3", "#ffd6a5", "#ffb3ba", "#f9c6e0", "#d9c8ff", "#bcd9ff", "#b5ead7", "#d8f5a2", "#ffffff", "#e5e7eb"]

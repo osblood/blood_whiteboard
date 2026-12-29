@@ -192,7 +192,7 @@ pub fn carried_in(x: Area, was: Area, now: Area) -> Area {
 }
 
 /// How far to shift so that an edge or the middle meets that of another, and the lines that show it.
-pub struct Snap { pub dx: f64 = 0.0, pub dy: f64 = 0.0, pub at_x: Option<f64> = .None, pub at_y: Option<f64> = .None }
+@derive(Copy) pub struct Snap { pub dx: f64 = 0.0, pub dy: f64 = 0.0, pub at_x: Option<f64> = .None, pub at_y: Option<f64> = .None }
 
 pub fn snap(a: Area, others: Vec<Area>, near: f64) -> Snap {
     let out = Snap {}

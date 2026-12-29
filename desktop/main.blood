@@ -1,4 +1,72 @@
 /// `whiteboard_app`: the window on the whiteboards of this Hero.
 namespace whiteboard_app
 
-pub fn main() -> u8 { 0 }
+priv const WAYS: u64 = 2
+
+priv fn peer(mut s: State) -> rpcbin.Peer needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { rpcbin.Fault } {
+    if s.session.len() == 0 {
+        let service = s.service.clone()
+        s.session = provide { rpcbin.Sessions.Remote(s.router) } { rpcbin.Sessions.session_open_local(rpcbin.LocalSession { service })?.rpc_session.bytes }
+    }
+    rpcbin.Peer { service: s.service.clone(), path: s.socket.clone(), session: s.session.clone() }
+}
+
+priv fn ask_service(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let p = peer(mut s)?
+    provide {
+        whiteboard.board.BoardApi.Remote(p), whiteboard.canvas.CanvasApi.Remote(p), whiteboard.session.SessionApi.Remote(p), whiteboard.share.ShareApi.Remote(p), whiteboard.talk.TalkApi.Remote(p), whiteboard.users.UsersApi.Remote(p),
+    } { work(mut s, msg, mut cmds)? }
+}
+
+/// One message. A session that ended is opened again, once; a service that is away is shown as such.
+priv fn step(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
+    s.now = std.sys.Clock.wall().ns / 1000000000
+    for i in 0..WAYS {
+        try { ask_service(mut s, msg, mut cmds)?; s.offline = ""; break } catch {
+            rpcbin.Fault { status: 3, code: -32053, .. } if i + 1 < WAYS => s.session = [],
+            rpcbin.Fault { code: -32058, text, .. } => { s.session = []; s.offline = text.clone(); break },
+            // The board one looks at is gone, or one may no longer see it.
+            rpcbin.Fault { .. } if msg is .Tick { .. } => { s.page = .Home; s.board = .None; s.writing = .None; s.slide = .None; s.turn += 1; notify(mut s, "This board is no longer there", "Someone removed it, or you are no longer a member", .Warning, mut cmds); try { ask_service(mut s, .Reload, mut cmds)? } catch { rpcbin.Fault { text, .. } => s.offline = text.clone() }; break },
+            rpcbin.Fault { text, .. } => { s.grip = .None; notify(mut s, "That did not work", text, .Danger, mut cmds); break },
+        }
+    }
+    if s.file.take() is .Some(text) { export(mut s, text, mut cmds) }
+}
+
+/// Writes the board in the folder of downloads.
+priv fn export(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock, std.sys.Fs } {
+    let name = ""
+    if s.board is .Some(b) { for c in b.name.chars() { if c.to_i32() < 48 || c == ':' || c == '\\' { name.push("_") } else { name.push_char(c) } } }
+    let path = "${s.home}/Downloads/$name-${s.now}.json"
+    match try std.sys.write_text(path, text) { .Ok(_) => notify(mut s, "Exported", path, .Success, mut cmds), .Err(_) => notify(mut s, "The file could not be written", path, .Danger, mut cmds) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
+        if command_line.standard(command_line.About { name: "whiteboard_app", version: "0.1.0", line: "The whiteboards of this Hero, in a window", serves: false, window: true }, std.os.args()) is .Some(code) { return code }
+        let s = State.new(std.sys.Env.var("WHITEBOARD_SERVICE") ?? "blood_whiteboard", "window-${std.sys.Clock.wall().ns}", false)
+        s.socket = rpcbin.socket_of(s.service)
+        s.router = rpcbin.router()
+        s.home = std.sys.Env.var("HOME") ?? "."
+        let first: ui.Cmds<Msg> = ui.Cmds.new()
+        step(mut s, .Reload, mut first)
+        ui_debug.run("Whiteboard", 1280.0, 820.0, move s, { s, mut v => draw(s, mut v) }, { mut s, move msg, move cmds => step(mut s, msg, mut cmds); move cmds })
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(hero.ink(t.background)) }) }) { mut v =>
+        if s.offline != "" { away_(s, mut v) } else if s.page == .Board { board(s, mut v) } else { home(s, mut v) }
+        if s.offline == "" && s.slide is .None { hero.toast_region(mut v, "notices", s.notices.view_of(), t) { key => .Dismiss { key: key.clone() } } }
+    }
+}
+
+priv fn away_(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("offline", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        hero.card(mut v, "card", t, hero.Card { width: .Fixed(460.0), padding: 32.0 }) { mut v =>
+            hero.empty_state(mut v, "empty", t, hero.EmptyState { title: "The whiteboard does not answer", description: s.offline.clone(), icon: .Some(.WifiOff) }) { mut v => hero.button(mut v, "again", "Try again", t, hero.Button { icon: .Some(.RefreshCw) }, .Reload) }
+        }
+    }
+}

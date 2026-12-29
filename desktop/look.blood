@@ -1,0 +1,45 @@
+/// The small pieces that every part of the window is made of.
+namespace whiteboard_app
+
+pub fn all(n: f32) -> ui.Insets { ui.Insets.all(n) }
+pub fn sides(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, right: x, top: y, bottom: y } }
+
+pub fn quiet(mut v: ui.View<Msg>, key: str, text: str, t: hero.theme.Theme) { hero.text(mut v, key, text, t, hero.Text { size: 12.5, muted: true, width: .Fill }) }
+
+/// Something at a place in the window, over what is there. It lets the pointer through where it is empty.
+pub fn put(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }), pad: ui.Insets { left: std.f32.max(0.0, x), top: std.f32.max(0.0, y), right: 0.0, bottom: 0.0 } }, body)
+}
+
+/// A plate that floats over the board.
+pub fn plate(mut v: ui.View<Msg>, key: str, w: ui.Sizing, upright: bool, t: hero.theme.Theme, body: (mut ui.View<Msg>) -> ()) {
+    let look = v.style(ui.Style { bg: .Some(hero.ink(t.overlay)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 14.0, shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.14 })
+    let b = ui.Box { w, gap: 2.0, align: .Center, pad: all(5.0), style: look }
+    if upright { v.col(key, b, body) } else { v.row(key, b, body) }
+}
+
+/// Something to press that is a picture. The button in it carries its name, for those who do not see it.
+pub fn named(mut v: ui.View<Msg>, key: str, label: str, w: f32, h: f32, look: ui.Style, move press: Msg, body: (mut ui.View<Msg>) -> ()) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()), ..look }), move press)
+        v.row("mark", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.decorative(); body(mut v) }
+    }
+}
+
+/// A square button with an icon. `on`: it is chosen.
+pub fn knob(mut v: ui.View<Msg>, key: str, icon: hero.theme.IconName, label: str, on: bool, t: hero.theme.Theme, move press: Msg) {
+    let bg = if on { hero.ink(t.soft(.Accent, false)) } else { ui.Color.clear() }
+    named(mut v, key, label, 34.0, 34.0, ui.Style { bg: .Some(bg), hover_bg: .Some(hero.ink(if on { t.soft(.Accent, true) } else { t.surface_hover() })), radius: 9.0 }, move press) { mut v => hero.hero_icon(mut v, "icon", icon, 17.0, if on { t.soft_foreground(.Accent) } else { t.foreground }, "") }
+}
+
+pub fn rule(mut v: ui.View<Msg>, key: str, upright: bool, t: hero.theme.Theme) {
+    let look = v.style(ui.Style { bg: .Some(hero.ink(t.separator)) })
+    v.row(key, if upright { ui.Box { w: .Fixed(1.0), h: .Fixed(20.0), style: look } } else { ui.Box { w: .Fixed(20.0), h: .Fixed(1.0), style: look } }) { _ => () }
+}
+
+/// A round spot of color to choose.
+pub fn swatch(mut v: ui.View<Msg>, key: str, hex: str, label: str, on: bool, t: hero.theme.Theme, move press: Msg) {
+    named(mut v, key, label, 26.0, 26.0, ui.Style { bg: .Some(ink_of(hex, ui.Color.clear(), 1.0)), border: .Some(hero.ink(if on { t.accent } else { t.border })), hover_border: .Some(hero.ink(t.accent)), border_w: if on { 2.5 } else { 1.0 }, radius: 13.0 }, move press) { mut v => if hex == "" { hero.hero_icon(mut v, "none", .Ban, 14.0, t.muted, "") } }
+}
+
+pub fn clock(seconds: u64) -> str { let (m, s) = (seconds / 60, seconds % 60); if s < 10 { "$m:0$s" } else { "$m:$s" } }

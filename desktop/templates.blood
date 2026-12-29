@@ -18,10 +18,11 @@ pub fn blank(kind: whiteboard.canvas.ItemKind, a: Area) -> whiteboard.canvas.Ite
     whiteboard.canvas.Item { board_sid: "", kind, place: whiteboard.canvas.Place { x: a.x, y: a.y, width: a.w, height: a.h }, look: whiteboard.canvas.Look {} }
 }
 
+priv fn column(title: str, color: str) -> whiteboard.canvas.KanbanColumn { whiteboard.canvas.KanbanColumn { id: "", title: title.clone(), color: color.clone() } }
+
 pub fn new_kanban(a: Area) -> whiteboard.canvas.Item {
     let i = blank(.Kanban, a)
     i.text = "Work"
-    let column = { title: str, color: str => whiteboard.canvas.KanbanColumn { id: "", title: title.clone(), color: color.clone() } }
     i.kanban = .Some(whiteboard.canvas.Kanban { columns: [column("To do", "#6b7280"), column("Doing", "#3b82f6"), column("Done", "#22c55e")] })
     i
 }
@@ -99,6 +100,8 @@ pub fn from_template(n: u64, today: i64) -> whiteboard.canvas.Change {
         5 => {
             c.add_items = [box(0.0, 0.0, .Ellipse, "Start", "#b5ead7"), box(0.0, 160.0, .Rectangle, "Do the work", "#bcd9ff"), box(0.0, 320.0, .Diamond, "Is it good?", "#fff3a3"), box(0.0, 530.0, .Ellipse, "Done", "#b5ead7"), box(320.0, 343.0, .Rectangle, "Make it better", "#ffd6a5")]
             c.add_connectors = [arrow("new:0", "new:1", ""), arrow("new:1", "new:2", ""), arrow("new:2", "new:3", "yes"), arrow("new:2", "new:4", "no"), arrow("new:4", "new:1", "")]
+            c.add_connectors[4].r#from.side = .Top
+            c.add_connectors[4].to.side = .Right
         }
         _ => ()
     }

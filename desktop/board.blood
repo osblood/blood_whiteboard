@@ -1,0 +1,476 @@
+/// The window while a board is open: the board itself, and what lies over it.
+namespace whiteboard_app
+
+pub fn board(s: State, mut v: ui.View<Msg>) {
+    let room = ui.Size { w: v.width(), h: v.height() }
+    let c = s.camera(room)
+    v.stack("board", ui.Box { h: .Fill }) { mut v =>
+        surface(s, c, room, mut v)
+        if s.slide is .Some(n) { presenting(s, n, mut v); return }
+        if s.writing is .Some(w) { typing(s, c, w, mut v) }
+        top(s, room, mut v)
+        tools(s, room, mut v)
+        if s.sel.len() + s.sel_lines.len() > 0 && s.writing is .None && s.grip is .None { about_selected(s, c, room, mut v) }
+        corner(s, c, room, mut v)
+        if s.panel != .None { side(s, room, mut v) }
+        if s.menu is .Some((x, y)) { menu(s, x, y, room, mut v) }
+    }
+}
+
+priv fn surface(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
+    v.stack("canvas", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.stack("ground", all_of()) { mut v => ground(s, c, room, mut v) }
+        let seen = c.sees(room).grown(40.0 / c.zoom)
+        for i in s.items { if i.kind == .Frame && shown(s, i, seen) { v.stack(sid_of(i.sid), all_of()) { mut v => item(s, c, room, i, mut v) }; v.describe(ui.READ_ONLY, spoken(i)) } }
+        connectors(s, c, room, mut v)
+        for i in s.items { if i.kind != .Frame && shown(s, i, seen) { v.stack(sid_of(i.sid), all_of()) { mut v => item(s, c, room, i, mut v) }; v.describe(ui.READ_ONLY, spoken(i)) } }
+        if s.slide is .Some(n) && n < s.slides().len() {
+            // Only the slide itself is seen.
+            let (r, dark) = (c.rect(bounds(s.items[s.slides()[n]].place)), ui.Color.from_rgb(0x0b0d12, 1.0))
+            v.stack("curtain", all_of()) { mut v =>
+                fill(mut v, ui.Rect { x: 0.0, y: 0.0, w: room.w, h: std.f32.max(0.0, r.y) }, dark, 0.0)
+                fill(mut v, ui.Rect { x: 0.0, y: r.bottom(), w: room.w, h: std.f32.max(0.0, room.h - r.bottom()) }, dark, 0.0)
+                fill(mut v, ui.Rect { x: 0.0, y: 0.0, w: std.f32.max(0.0, r.x), h: room.h }, dark, 0.0)
+                fill(mut v, ui.Rect { x: r.right(), y: 0.0, w: std.f32.max(0.0, room.w - r.right()), h: room.h }, dark, 0.0)
+            }
+        }
+        if s.slide is .None {
+            v.stack("marks", all_of()) { mut v => marks(s, c, mut v) }
+            v.stack("over", all_of()) { mut v => over(s, c, room, mut v) }
+        }
+    }
+    v.describe_click_label("Board")
+    let busy = !(s.grip is .None)
+    v.on_input { move e => match e.kind {
+        .Move if !busy && s.there.len() == 0 => .Pass
+        .Leave | .Focus | .Blur | .Mods | .Composing { .. } => .Pass
+        _ => .Send(.Point { event: move e })
+    } }
+}
+
+/// An item for those who do not see it.
+pub fn spoken(i: whiteboard.canvas.Item) -> str {
+    let more = i.text.clone()
+    if i.kanban is .Some(k) { for c in k.columns { more = "$more; ${c.title}: ${std.text.join([d.title.clone() for d in c.cards], ", ")}" } }
+    if i.mindmap is .Some(m) { more = std.text.join([n.text.clone() for n in m.nodes], ", ") }
+    if i.calendar is .Some(c) { more = "$more; ${std.text.join([e.title.clone() for e in c.events], ", ")}" }
+    "${store.word(i.kind)}: $more"
+}
+
+priv fn shown(s: State, i: whiteboard.canvas.Item, seen: Area) -> bool {
+    if i.hidden || !bounds(i.place).meets(seen) { return false }
+    if s.grip is .Erase { gone } { return !gone.contains(sid_of(i.sid)) }
+    true
+}
+
+priv fn ground(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let b = if s.board is .Some(b) { b.background.clone() } else { whiteboard.board.Background {} }
+    fill(mut v, ui.Rect { x: 0.0, y: 0.0, w: room.w, h: room.h }, ink_of(b.color, hero.ink(t.background), 1.0), 0.0)
+    if b.pattern == .Plain || s.slide is .Some(_) { return }
+    // The dots stay between 26 and 52 points from each other.
+    let step = 32.0
+    while step * c.zoom < 26.0 { step *= 2.0 }
+    while step * c.zoom > 52.0 { step /= 2.0 }
+    let ink = hero.ink(t.foreground).scale_alpha(if b.pattern == .Dots { 0.16 } else { 0.07 })
+    let (x0, y0, k) = (std.f64.floor(c.x / step) * step, std.f64.floor(c.y / step) * step, (step * c.zoom).to_f32())
+    let first = c.to_window(Spot { x: x0, y: y0 })
+    if b.pattern != .Dots {
+        let y = first.y
+        while y < room.h { fill(mut v, ui.Rect { x: 0.0, y: std.f32.floor(y), w: room.w, h: 1.0 }, ink, 0.0); y += k }
+        if b.pattern == .Grid { let x = first.x; while x < room.w { fill(mut v, ui.Rect { x: std.f32.floor(x), y: 0.0, w: 1.0, h: room.h }, ink, 0.0); x += k } }
+        return
+    }
+    let y = first.y
+    while y < room.h { let x = first.x; while x < room.w { fill(mut v, ui.Rect { x: x - 1.0, y: y - 1.0, w: 2.0, h: 2.0 }, ink, 1.0); x += k }; y += k }
+}
+
+/// Comments, reactions, votes and locks at the items they belong to.
+priv fn marks(s: State, c: Camera, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let vote = s.open_vote()
+    for i in s.items {
+        let sid = sid_of(i.sid)
+        let r = c.rect(bounds(i.place))
+        if i.locked && s.sel.contains(sid) { line_of(mut v, "Locked", ui.Rect { x: r.x, y: r.y - 22.0, w: 80.0, h: 18.0 }, 12.0, ui.FACE_MEDIUM, hero.ink(t.muted), .Start) }
+        let faces: Vec<str> = [x.emoji.clone() for x in s.talk.reactions if x.item_sid == sid]
+        if faces.len() > 0 { let q = ui.Rect { x: r.x, y: r.bottom() - 6.0, w: 14.0 + faces.len().to_f32() * 18.0, h: 24.0 }; edged(mut v, q, hero.ink(t.surface), 12.0, hero.ink(t.border), 1.0); line_of(mut v, std.text.join(faces, ""), q, 13.0, ui.FACE_REGULAR, hero.ink(t.foreground), .Center) }
+        for w in s.talk.votes {
+            let mine = if vote is .Some(o) { w.sid == o.sid } else { w.sid == s.talk.votes[0].sid }
+            if !mine { continue }
+            let n: u32 = 0
+            for b in w.ballots { if b.item_sid == sid { n += b.count } }
+            if n > 0 { let q = ui.Rect { x: r.right() + 8.0, y: r.y - 30.0, w: 28.0, h: 24.0 }; fill(mut v, q, hero.ink(t.accent), 12.0); line_of(mut v, "$n", q, 13.0, ui.FACE_BOLD, hero.ink(t.accent_foreground), .Center) }
+        }
+    }
+    for x in s.talk.comments {
+        if x.resolved || x.parent_sid != "" { continue }
+        let p = c.to_window(comment_spot(s, x))
+        fill(mut v, ui.Rect { x: p.x, y: p.y - 26.0, w: 26.0, h: 26.0 }, hero.ink(t.warning), 13.0)
+        fill(mut v, ui.Rect { x: p.x, y: p.y - 12.0, w: 12.0, h: 12.0 }, hero.ink(t.warning), 2.0)
+        line_of(mut v, std.text.replace(s.name_of(x.author), " ", "")[0..1].upper(), ui.Rect { x: p.x, y: p.y - 26.0, w: 26.0, h: 26.0 }, 12.0, ui.FACE_BOLD, dark_ink(), .Center)
+    }
+}
+
+pub fn comment_spot(s: State, x: whiteboard.talk.Comment) -> Spot { if s.item_at(x.item_sid) is .Some(n) { Spot { x: s.items[n].place.x + x.x, y: s.items[n].place.y + x.y } } else { Spot { x: x.x, y: x.y } } }
+
+/// What is selected, what the hand is making, and the others.
+priv fn over(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let accent = hero.ink(t.accent)
+    let clear = ui.Color.clear()
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    if s.sel.len() > 1 { for i in s.items { if s.sel.contains(sid_of(i.sid)) { edged(mut v, c.rect(bounds(i.place)), clear, 2.0, accent.scale_alpha(0.6), 1.0) } } }
+    if s.selected_area() is .Some(a) {
+        let turn = if s.one() is .Some(n) { s.items[n].place.rotation } else { 0.0 }
+        let m = a.middle()
+        let quad = [c.to_window(turned(handle(a, n * 2, 0.0), m, turn)) for n in 0..4u64]
+        v.canvas_static("frame", room) { mut g => for n in 0..4u64 { g.line(quad[n], quad[(n + 1) % 4], ui.canvas.StrokeStyle { width: 1.5, ink: accent }) } }
+        let locked = s.items.any() { i => i.locked && s.sel.contains(sid_of(i.sid)) }
+        if !locked && s.grip is .None && s.writing is .None {
+            v.stack("handles", all_of()) { mut v =>
+                let small = std.f64.min(a.w, a.h) * c.zoom < 40.0
+                for n in 0..8u64 { if small && n % 2 == 1 { continue }; let p = c.to_window(turned(handle(a, n, 0.0), m, turn)); edged(mut v, ui.Rect { x: p.x - 4.5, y: p.y - 4.5, w: 9.0, h: 9.0 }, white, 2.5, accent, 1.5) }
+                if s.one() is .Some(_) {
+                    let p = c.to_window(turned(handle(a, 8, 30.0 / c.zoom), m, turn))
+                    edged(mut v, ui.Rect { x: p.x - 6.0, y: p.y - 6.0, w: 12.0, h: 12.0 }, white, 6.0, accent, 1.5)
+                    for d in [whiteboard.canvas.Side.Top, .Right, .Bottom, .Left] { let p = c.to_window(turned(dot_of(a, d, 20.0 / c.zoom), m, turn)); fill(mut v, ui.Rect { x: p.x - 4.0, y: p.y - 4.0, w: 8.0, h: 8.0 }, accent.scale_alpha(0.55), 4.0) }
+                }
+            }
+        }
+    }
+    v.stack("line ends", all_of()) { mut v => if s.sel_lines.len() == 1 && s.line_at(s.sel_lines[0]) is .Some(n) { let r = s.line_route(s.lines[n]); for q in [r[0], r[r.len() - 1]] { let p = c.to_window(q); edged(mut v, ui.Rect { x: p.x - 5.5, y: p.y - 5.5, w: 11.0, h: 11.0 }, white, 5.5, accent, 1.5) } } }
+    let pink = ui.Color.from_rgb(0xec4899, 0.9)
+    v.stack("snap", all_of()) { mut v =>
+        if s.snap.at_x is .Some(x) { let p = c.to_window(Spot { x, y: 0.0 }); fill(mut v, ui.Rect { x: p.x, y: 0.0, w: 1.0, h: room.h }, pink, 0.0) }
+        if s.snap.at_y is .Some(y) { let p = c.to_window(Spot { x: 0.0, y }); fill(mut v, ui.Rect { x: 0.0, y: p.y, w: room.w, h: 1.0 }, pink, 0.0) }
+    }
+    v.stack("doing", all_of()) { mut v => match s.grip {
+        .Around { a, b, .. } => edged(mut v, c.rect(between(a, b)), accent.scale_alpha(0.1), 0.0, accent, 1.0)
+        .Make { a, b } => {
+            if s.tool == .Shape { let i = blank(.Shape, between(a, b)); i.shape = s.shape; i.look.stroke = "#64748b"; item(s, c, room, i, mut v) } else { edged(mut v, c.rect(between(a, b)), accent.scale_alpha(0.08), 4.0, accent, 1.5) }
+        }
+        .Draw { points } => {
+            let first: u64 = 0
+            let marker = s.tool == .Marker
+            let pen: f64 = if marker { 18.0 } else { 3.0 }
+            let wide = (pen * c.zoom).to_f32()
+            let ink = ink_of(s.pen, hero.ink(t.foreground), if marker { 0.38 } else { 1.0 })
+            while first < points.len() {
+                let last = std.num.min(first + 240, points.len() - 1)
+                v.stack_ix(first, all_of()) { mut v => v.canvas_static("ink", room) { mut g => for k in first..last { g.line(c.to_window(points[k]), c.to_window(points[k + 1]), ui.canvas.StrokeStyle { width: wide, ink, caps: if marker { 0 } else { 1 } }) } } }
+                if last + 1 >= points.len() { break }
+                first = last
+            }
+        }
+        .Line { start, to } => new_line(s, c, room, start, whiteboard.canvas.ConnectorEnd { x: to.x, y: to.y, cap: .Arrow }, mut v)
+        .End { sid, first, to } => if s.line_at(sid) is .Some(n) { let e = whiteboard.canvas.ConnectorEnd { x: to.x, y: to.y }; if first { new_line(s, c, room, e, s.lines[n].to, mut v) } else { new_line(s, c, room, s.lines[n].r#from, e, mut v) } }
+        .Card { item: sid, card: id, at: p, moved } => if moved && s.item_at(sid) is .Some(n) && s.items[n].kanban is .Some(k) { for col in k.columns { for d in col.cards { if d.id == id { let q = c.to_window(p); let z = c.zoom.to_f32(); card(mut v, t, d, ui.Rect { x: q.x - 90.0 * z, y: q.y - 20.0 * z, w: 190.0 * z, h: card_height(d).to_f32() * z }, z, 0.95, true) } } } }
+        _ => ()
+    } }
+    v.stack("others", all_of()) { mut v =>
+        for p in s.there {
+            let color = ink_of(p.color, accent, 1.0)
+            for i in s.items { if p.selected.contains(sid_of(i.sid)) { edged(mut v, c.rect(bounds(i.place)).inset(-3.0), clear, 4.0, color, 1.5) } }
+            let q = c.to_window(Spot { x: p.x, y: p.y })
+            edged(mut v, ui.Rect { x: q.x - 5.0, y: q.y - 5.0, w: 10.0, h: 10.0 }, color, 5.0, white, 1.5)
+            let w = v.measure_text(p.name, ui.Font.sized(11.5, ui.FACE_MEDIUM)) + 14.0
+            fill(mut v, ui.Rect { x: q.x + 7.0, y: q.y + 6.0, w, h: 20.0 }, color, 6.0)
+            line_of(mut v, p.name, ui.Rect { x: q.x + 14.0, y: q.y + 6.0, w, h: 20.0 }, 11.5, ui.FACE_MEDIUM, if is_light(color) { dark_ink() } else { white }, .Start)
+        }
+    }
+}
+
+priv fn new_line(s: State, c: Camera, room: ui.Size, a: whiteboard.canvas.ConnectorEnd, b: whiteboard.canvas.ConnectorEnd, mut v: ui.View<Msg>) {
+    let l = whiteboard.canvas.Connector { board_sid: "", r#from: a.clone(), to: b.clone() }
+    let r = s.line_route(l)
+    v.canvas_static("new", room) { mut g => stroke(mut g, c, r, l, hero.ink(s.theme.accent), 0.0) }
+}
+
+/// The field in which something on the board is typed, where it stands.
+priv fn typing(s: State, c: Camera, w: Writing, mut v: ui.View<Msg>) {
+    if w.field == .Name { return }
+    let t = s.theme
+    let r = c.rect(w.at)
+    put(mut v, "writing", r.x, r.y) { mut v =>
+        let paper = hero.ink(t.overlay)
+        if w.field == .Text && s.one() is .Some(n) && s.items[n].kind is .Sticky | .Shape { paper = ink_of(s.items[n].look.fill, paper, 1.0) }
+        let look = v.style(ui.Style { bg: .Some(paper), border: .Some(hero.ink(t.accent)), border_w: 1.5, radius: 10.0, shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.16 })
+        let wide = std.f32.max(200.0, std.f32.min(r.w, 620.0))
+        v.col("place", ui.Box { w: .Fixed(wide), pad: all(5.0), style: look }) { mut v =>
+            if w.field == .Text { hero.text_area(mut v, "area", "Text", w.area, std.f32.max(64.0, std.f32.min(r.h - 10.0, 420.0)), if is_light(paper) { hero.theme.Theme.skin(.Light, .Default) } else { t }, hero.Input { secondary: true }) { move change => .Write { change: move change } } }
+            else { hero.input(mut v, "line", match w.field { .Card => "What has to be done?", .Node => "A thought", .Event => "What happens?", .Label => "Label", _ => "Title" }, w.line, t, hero.Input { secondary: true }) { move text => .WriteLine { text: move text } } }
+        }
+    }
+    if w.field != .Text { v.key(.Enter, ui.Mods {}, .Written) }
+    for i in 0..2u64 { v.key(.Enter, ui.Mods { cmd: i == 0, ctrl: i == 1 }, .Written) }
+    v.key(.Escape, ui.Mods {}, .Written)
+}
+
+// ── over the board ──────────────────────────────────────────────────────────
+
+priv fn top(s: State, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    put(mut v, "top", 12.0, 12.0) { mut v =>
+        plate(mut v, "left", .Hug, false, t) { mut v =>
+            knob(mut v, "home", .ArrowLeft, "All boards", false, t, .Leave)
+            rule(mut v, "r", true, t)
+            if s.writing is .Some(w) && w.field == .Name {
+                hero.input(mut v, "name", "Name of the board", w.line, t, hero.Input { width: .Fixed(220.0), secondary: true }) { move text => .WriteLine { text: move text } }
+                v.key(.Enter, ui.Mods {}, .Written)
+                v.key(.Escape, ui.Mods {}, .Unwritten)
+            } else if s.board is .Some(b) {
+                let look = v.style(ui.Style { hover_bg: .Some(hero.ink(t.surface_hover())), bg: .Some(ui.Color.clear()), radius: 9.0 })
+                v.row("called", ui.Box { w: .Hug, h: .Fixed(34.0), align: .Center, pad: sides(10.0, 0.0), style: look }) { mut v => hero.text(mut v, "name", b.name, t, hero.Text { size: 14.5, face: ui.FACE_SEMIBOLD }) }
+                v.on_click(.Rename)
+                v.describe_click_label("Rename ${b.name}")
+                knob(mut v, "star", .Star, if s.starred(b) { "Take the star away" } else { "Star this board" }, s.starred(b), t, .Do { act: .Star })
+            }
+            rule(mut v, "r2", true, t)
+            knob(mut v, "undo", .Undo2, "Undo", false, t, .Do { act: .Undo })
+            knob(mut v, "redo", .Redo2, "Redo", false, t, .Do { act: .Redo })
+        }
+    }
+    let shown_people = std.num.min(s.there.len(), 4)
+    let left = s.timer.ends_at.to_i64() / 1000 - s.now
+    let ticking = s.timer.running && left > 0
+    let wide: f32 = 326.0 + shown_people.to_f32() * 30.0 + if ticking { 56.0 } else { 0.0 }
+    put(mut v, "together", room.w - wide - 12.0, 12.0) { mut v =>
+        plate(mut v, "right", .Fixed(wide), false, t) { mut v =>
+            for n in 0..shown_people { hero.avatar(mut v, "who$n", s.there[n].name, t, hero.Avatar { size: 26.0, color: .Accent }) }
+            if ticking { hero.text(mut v, "left", clock(left.to_u64()), t, hero.Text { size: 14.0, face: ui.FACE_BOLD, color: .Some(if left < 11 { t.danger } else { t.accent }), width: .Fixed(52.0), align: .Center }) }
+            knob(mut v, "timer", .Timer, "Timer", s.pop == .Timer || ticking, t, .Pop { pop: .Timer })
+            knob(mut v, "vote", .ThumbsUp, "Vote", s.pop == .Vote || s.open_vote() is .Some(_), t, .Pop { pop: .Vote })
+            knob(mut v, "comments", .MessageSquare, "Comments", s.panel == .Comments, t, .Show { panel: .Comments })
+            knob(mut v, "versions", .History, "Versions", s.panel == .Versions, t, .Show { panel: .Versions })
+            knob(mut v, "export", .Download, "Export to a file", false, t, .Do { act: .Export })
+            knob(mut v, "present", .Play, "Present", false, t, .Present)
+            v.space()
+            hero.button(mut v, "share", "Share", t, hero.Button { size: .Sm, icon: .Some(.Share2) }, .Show { panel: .Share })
+        }
+        if s.pop == .Timer { plate(mut v, "timer pop", .Fixed(240.0), true, t) { mut v => v.row("times", ui.Box { gap: 4.0, justify: .Center }) { mut v => for m in [1u32, 3, 5, 10] { hero.button(mut v, "t$m", "$m min", t, hero.Button { size: .Sm, variant: .Tertiary }, .Timer { seconds: m * 60 }) } }; if ticking { hero.button(mut v, "stop", "Stop the timer", t, hero.Button { size: .Sm, variant: .Danger }, .TimerStop) } } }
+        if s.pop == .Vote { plate(mut v, "vote pop", .Fixed(240.0), true, t) { mut v => if s.open_vote() is .Some(_) { hero.button(mut v, "stop", "Close the vote and count", t, hero.Button { size: .Sm }, .VoteStop) } else { quiet(mut v, "why", "Everyone gets 5 votes for what is on the board.", t); hero.button(mut v, "go", "Start a vote", t, hero.Button { size: .Sm }, .VoteStart) } } }
+    }
+}
+
+pub const SHAPES: [(whiteboard.canvas.ShapeKind, str); 14] = [(.Rectangle, "Rectangle"), (.Rounded, "Rounded rectangle"), (.Ellipse, "Ellipse"), (.Triangle, "Triangle"), (.Diamond, "Diamond"), (.Parallelogram, "Parallelogram"), (.Pentagon, "Pentagon"), (.Hexagon, "Hexagon"), (.Star, "Star"), (.Cylinder, "Cylinder"), (.Cloud, "Cloud"), (.Callout, "Callout"), (.Arrow, "Arrow"), (.Cross, "Cross")]
+
+priv fn tools(s: State, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let list: Vec<(Tool, hero.theme.IconName, str)> = [(.Select, .MousePointer, "Select (V)"), (.Hand, .Move, "Hand (H)"), (.Sticky, .SquarePen, "Sticky note (S)"), (.Text, .Type, "Text (T)"), (.Shape, .Square, "Shapes (R)"), (.Line, .ArrowUpRight, "Connector (L)"), (.Pen, .Pencil, "Pen (P)"), (.Marker, .Droplet, "Highlighter"), (.Eraser, .Scissors, "Eraser (E)"), (.Frame, .Crop, "Frame (F)"), (.Comment, .MessageCircle, "Comment"), (.Emoji, .Smile, "Emoji (:)"), (.Mindmap, .Share2, "Mindmap (M)"), (.Kanban, .Columns2, "Kanban (K)"), (.Calendar, .CalendarDays, "Calendar"), (.Document, .FileText, "Document")]
+    let tall = list.len().to_f32() * 36.0 + 10.0
+    put(mut v, "tools", 12.0, std.f32.max(66.0, (room.h - tall) / 2.0)) { mut v =>
+        v.row("line", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+            plate(mut v, "bar", .Fixed(46.0), true, t) { mut v => for (tool, icon, label) in list { knob(mut v, label, icon, label, s.tool == tool, t, if tool == .Shape && s.tool != .Shape { .Pop { pop: .Shapes } } else if tool == .Emoji { .Pop { pop: .Emoji } } else { .Pick { tool } }) } }
+            if s.pop == .Shapes { plate(mut v, "shapes", .Fixed(196.0), true, t) { mut v => grid_of(mut v, SHAPES.len(), 4) { mut v, n => let (k, label) = SHAPES[n].clone(); shape_knob(mut v, label, k, s.shape == k, t) } } }
+            if s.pop == .Emoji { plate(mut v, "faces", .Fixed(236.0), true, t) { mut v => grid_of(mut v, EMOJIS.len(), 6) { mut v, n => named(mut v, "f$n", "Emoji ${EMOJIS[n]}", 34.0, 34.0, ui.Style { hover_bg: .Some(hero.ink(t.surface_hover())), bg: .Some(ui.Color.clear()), radius: 8.0 }, .PickEmoji { text: EMOJIS[n].clone() }) { mut v => hero.text(mut v, "face", EMOJIS[n], t, hero.Text { size: 20.0 }) } } } }
+            if s.tool is .Sticky | .Pen | .Marker { plate(mut v, "colors", .Fixed(36.0), true, t) { mut v => let set: view [str; 10] = if s.tool == .Sticky { PAPERS } else { INKS }; for hex in set { swatch(mut v, "c$hex", "$hex", "Color $hex", hex == if s.tool == .Sticky { s.paper } else { s.pen }, t, .Paint { pop: .Color, color: hex.clone() }) } } }
+        }
+    }
+}
+
+priv fn grid_of(mut v: ui.View<Msg>, count: u64, wide: u64, one: (mut ui.View<Msg>, u64) -> ()) {
+    let y: u64 = 0
+    while y * wide < count { v.row_ix(y, ui.Box { gap: 3.0 }) { mut v => for n in y * wide..std.num.min(count, (y + 1) * wide) { one(mut v, n) } }; y += 1 }
+}
+
+priv fn shape_knob(mut v: ui.View<Msg>, label: str, k: whiteboard.canvas.ShapeKind, on: bool, t: hero.theme.Theme) {
+    let ink = hero.ink(if on { t.soft_foreground(.Accent) } else { t.foreground })
+    named(mut v, label, label, 43.0, 40.0, ui.Style { bg: .Some(if on { hero.ink(t.soft(.Accent, false)) } else { ui.Color.clear() }), hover_bg: .Some(hero.ink(t.surface_hover())), radius: 9.0 }, .PickShape { shape: k }) { mut v =>
+        v.canvas_static("form", ui.Size { w: 24.0, h: 22.0 }) { mut g => let r = outline(k); for n in 0..r.len() { let (a, b) = (r[n], r[(n + 1) % r.len()]); g.line(ui.canvas.Pt { x: 2.0 + a.x.to_f32() * 20.0, y: 2.0 + a.y.to_f32() * 18.0 }, ui.canvas.Pt { x: 2.0 + b.x.to_f32() * 20.0, y: 2.0 + b.y.to_f32() * 18.0 }, ui.canvas.StrokeStyle { width: 1.5, ink }) } }
+    }
+}
+
+/// The bar over what is selected, with what one can do with it.
+priv fn about_selected(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let area = s.selected_area()
+    if area is .None && s.sel_lines.len() > 0 && s.line_at(s.sel_lines[0]) is .Some(n) { let p = halfway(s.line_route(s.lines[n])); area = .Some(Area { x: p.x, y: p.y, w: 0.0, h: 0.0 }) }
+    let .Some(a) = area else { return }
+    let r = c.rect(a)
+    let kinds: Vec<whiteboard.canvas.ItemKind> = [i.kind for i in s.items if s.sel.contains(sid_of(i.sid))]
+    let texts = kinds.any() { k => k is .Sticky | .Text | .Shape }
+    let one = s.one()
+    let kind: Option<whiteboard.canvas.ItemKind> = .None
+    if one is .Some(n) { kind = .Some(s.items[n].kind) }
+    let buttons: Vec<(str, hero.theme.IconName, str, Msg)> = []
+    if texts || (kinds.any() { k => k is .Frame | .Kanban | .Calendar }) { buttons.push(("fill", .Palette, "Fill color", .Pop { pop: .Fill })) }
+    if s.sel_lines.len() > 0 || (kinds.any() { k => k is .Shape | .Drawing }) { buttons.push(("edge", .Circle, "Line color", .Pop { pop: .Edge })); buttons.push(("thin", .Minus, "Thinner line", .Do { act: .Thinner })); buttons.push(("thick", .Plus, "Thicker line", .Do { act: .Thicker })); buttons.push(("dash", .Ellipsis, "Solid, dashed or dotted", .Do { act: .Dash })) }
+    if texts { buttons.push(("ink", .Type, "Text color", .Pop { pop: .Ink })); buttons.push(("small", .ZoomOut, "Smaller text", .Do { act: .Smaller })); buttons.push(("large", .ZoomIn, "Larger text", .Do { act: .Larger })); buttons.push(("bold", .Bold, "Bold", .Do { act: .Bold })); buttons.push(("words left", .TextAlignStart, "Text to the left", .Do { act: .WordsLeft })); buttons.push(("words center", .TextAlignCenter, "Text in the middle", .Do { act: .WordsCenter })) }
+    if s.sel_lines.len() > 0 && s.sel.len() == 0 { buttons.push(("route", .GitBranch, "Straight, curved or elbow", .Do { act: .Route })); buttons.push(("start", .ArrowLeft, "Start of the line", .Do { act: .StartCap })); buttons.push(("end", .ArrowRight, "End of the line", .Do { act: .EndCap })) }
+    if kind is .Some(.Mindmap) { buttons.push(("way", .Repeat, "To the right or down", .Do { act: .Direction })) }
+    if kind is .Some(.Calendar) { buttons.push(("view", .Calendar, "Month, week or day", .Do { act: .View })) }
+    if s.sel.len() > 1 { buttons.push(("left", .ArrowLeft, "Align left", .Do { act: .Left })); buttons.push(("middle", .ArrowUpDown, "Align in the middle", .Do { act: .Middle })); buttons.push(("top", .ArrowUp, "Align at the top", .Do { act: .Top })); buttons.push(("spread", .ArrowLeftRight, "Spread sideways", .Do { act: .SpreadX })); buttons.push(("group", .Layers, "Group", .Do { act: .Group })) }
+    if one is .Some(_) && s.open_vote() is .Some(_) { buttons.push(("vote", .ThumbsUp, "Vote for this", .Vote)) }
+    if one is .Some(_) { buttons.push(("react", .Heart, "React with ${s.emoji}", .React)) }
+    if s.sel.len() > 0 { buttons.push(("copy", .Copy, "Duplicate", .Do { act: .Duplicate })) }
+    buttons.push(("delete", .Trash2, "Delete", .Do { act: .Delete }))
+    let wide = buttons.len().to_f32() * 36.0 + 10.0
+    let x = std.f32.min(std.f32.max(70.0, r.x + r.w / 2.0 - wide / 2.0), std.f32.max(70.0, room.w - wide - 12.0))
+    let y = if r.y - 92.0 > 66.0 { r.y - 92.0 } else if r.bottom() + 84.0 < room.h { r.bottom() + 40.0 } else { 66.0 }
+    put(mut v, "about", x, y) { mut v =>
+        plate(mut v, "bar", .Fixed(wide), false, t) { mut v => for (key, icon, label, press) in buttons { knob(mut v, key, icon, label, false, t, press.clone()) } }
+        if s.pop is .Fill | .Edge | .Ink {
+            v.spacer("gap", .Hug, .Fixed(6.0))
+            plate(mut v, "colors", .Fixed(318.0), false, t) { mut v => let set: view [str; 10] = if s.pop == .Fill { PAPERS } else { INKS }; for hex in set { swatch(mut v, "c$hex", "$hex", "Color $hex", false, t, .Paint { pop: s.pop, color: hex.clone() }) }; swatch(mut v, "none", "", "No color", false, t, .Paint { pop: s.pop, color: "" }) }
+        }
+    }
+}
+
+priv const MAP_W: f32 = 190.0
+priv const MAP_H: f32 = 124.0
+
+/// How large the board is shown, and all of it in small.
+priv fn corner(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    put(mut v, "zoom", room.w - 294.0, room.h - 56.0) { mut v =>
+        plate(mut v, "bar", .Fixed(282.0), false, t) { mut v =>
+            knob(mut v, "grid", .Grid2x2, "Dots, grid, lines or nothing", false, t, .Do { act: .Grid })
+            knob(mut v, "map", .Map, "Small map", s.minimap, t, .Do { act: .Minimap })
+            knob(mut v, "fit", .Maximize, "Show all", false, t, .Do { act: .Fit })
+            knob(mut v, "out", .Minus, "Zoom out", false, t, .Do { act: .ZoomOut })
+            hero.text(mut v, "now", "${std.f64.floor(c.zoom * 100.0 + 0.5).to_i64()}%", t, hero.Text { size: 12.5, width: .Fixed(44.0), align: .Center })
+            knob(mut v, "in", .Plus, "Zoom in", false, t, .Do { act: .ZoomIn })
+            knob(mut v, "help", .CircleHelp, "Keys", s.panel == .Help, t, .Show { panel: .Help })
+        }
+    }
+    if !s.minimap || s.items.len() == 0 || room.w < 760.0 || room.h < 520.0 { return }
+    let .Some(all_) = s.all_area() else { return }
+    let here = c.sees(room)
+    let whole = all_.with(here)
+    let small = fitted(whole, ui.Size { w: MAP_W, h: MAP_H }, 6.0, 1.0)
+    // Room outside of the zoom limits of the board.
+    let k = std.f64.min(small.zoom, std.f64.min((MAP_W - 12.0).to_f64() / std.f64.max(whole.w, 1.0), (MAP_H - 12.0).to_f64() / std.f64.max(whole.h, 1.0)))
+    let m = whole.middle()
+    let far = Camera { x: m.x - MAP_W.to_f64() / k / 2.0, y: m.y - MAP_H.to_f64() / k / 2.0, zoom: k }
+    let (ox, oy) = (room.w - MAP_W - 12.0, room.h - MAP_H - 66.0)
+    put(mut v, "map", ox, oy) { mut v =>
+        let look = v.style(ui.Style { bg: .Some(hero.ink(t.overlay)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 12.0, clip_children: true })
+        v.stack("small", ui.Box { w: .Fixed(MAP_W), h: .Fixed(MAP_H), style: look }) { mut v =>
+            v.stack("in", all_of()) { mut v =>
+                small_items(s.items, far, t, mut v)
+                let r = far.rect(here)
+                edged(mut v, r, hero.ink(t.accent).scale_alpha(0.1), 3.0, hero.ink(t.accent), 1.5)
+            }
+        }
+        v.on_input { move e => match e.kind {
+            .Down { .. } => { let p = far.to_board(e.x - e.rect.x, e.y - e.rect.y); .Send(.GoTo { x: p.x, y: p.y }) }
+            _ => .Pass
+        } }
+        v.describe_click_label("Small map")
+    }
+}
+
+/// Items as spots of their color.
+pub fn small_items(items: Vec<whiteboard.canvas.Item>, c: Camera, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let n: u64 = 0
+    for i in items {
+        if i.hidden { continue }
+        n += 1
+        if n > 400 { return }
+        let r = c.rect(bounds(i.place))
+        let q = ui.Rect { x: r.x, y: r.y, w: std.f32.max(r.w, 1.5), h: std.f32.max(r.h, 1.5) }
+        match i.kind {
+            .Frame => edged(mut v, q, hero.ink(t.surface).scale_alpha(0.6), 2.0, hero.ink(t.border), 1.0)
+            .Kanban | .Calendar | .Document | .Webpage | .Image => edged(mut v, q, hero.ink(t.default), 2.0, hero.ink(t.muted).scale_alpha(0.5), 0.75)
+            .Text | .Emoji => fill(mut v, ui.Rect { y: q.y + q.h * 0.25, h: std.f32.max(1.5, q.h * 0.5), ..q }, hero.ink(t.muted).scale_alpha(0.5), 1.0)
+            .Mindmap => fill(mut v, q, ink_of("#8b5cf6", hero.ink(t.accent), 0.45), 3.0)
+            .Drawing => fill(mut v, q, ink_of(i.look.stroke, hero.ink(t.muted), 0.35), 2.0)
+            _ => edged(mut v, q, ink_of(i.look.fill, hero.ink(t.default), 1.0), if i.shape == .Ellipse { std.f32.min(q.w, q.h) / 2.0 } else { 1.5 }, hero.ink(t.border), 0.5)
+        }
+    }
+}
+
+priv fn presenting(s: State, n: u64, mut v: ui.View<Msg>) {
+    let t = s.theme
+    put(mut v, "slides", v.width() / 2.0 - 100.0, v.height() - 58.0) { mut v =>
+        plate(mut v, "bar", .Fixed(200.0), false, t) { mut v =>
+            knob(mut v, "back", .ChevronLeft, "Slide before", false, t, .Slide { by: -1 })
+            hero.text(mut v, "at", "${n + 1} of ${s.slides().len()}", t, hero.Text { size: 13.0, width: .Fill, align: .Center })
+            knob(mut v, "next", .ChevronRight, "Next slide", false, t, .Slide { by: 1 })
+            knob(mut v, "stop", .X, "Stop presenting", false, t, .Slide { by: 0 })
+        }
+    }
+}
+
+priv fn menu(s: State, x: f32, y: f32, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let some = s.sel.len() > 0
+    let list: Vec<(str, str, Act)> = if some || s.sel_lines.len() > 0 { [("Edit text", "↵", .Edit), ("Cut", "⌘X", .Cut), ("Copy", "⌘C", .Copy), ("Duplicate", "⌘D", .Duplicate), ("Bring to front", "⌘]", .Front), ("Send to back", "⌘[", .Back), ("Group", "⌘G", .Group), ("Ungroup", "⇧⌘G", .Ungroup), ("Lock or unlock", "⌘L", .Lock), ("Fainter", "", .Fainter), ("Delete", "⌫", .Delete)] } else { [("Paste", "⌘V", .Paste), ("Select all", "⌘A", .SelectAll), ("Show all", "1", .Fit), ("Undo", "⌘Z", .Undo), ("Export to a file", "", .Export)] }
+    let tall = list.len().to_f32() * 34.0 + 12.0
+    put(mut v, "menu", std.f32.min(x, room.w - 232.0), std.f32.min(y, room.h - tall - 8.0)) { mut v =>
+        plate(mut v, "list", .Fixed(220.0), true, t) { mut v => for (label, keys, act) in list {
+            let look = v.style(ui.Style { hover_bg: .Some(hero.ink(t.surface_hover())), bg: .Some(ui.Color.clear()), radius: 8.0 })
+            v.row(label, ui.Box { h: .Fixed(32.0), align: .Center, pad: sides(10.0, 0.0), style: look }) { mut v => hero.text(mut v, "label", label, t, hero.Text { size: 13.5, width: .Fill, color: if act == .Delete { .Some(t.danger) } else { .None } }); hero.text(mut v, "keys", keys, t, hero.Text { size: 12.0, muted: true }) }
+            v.on_click(.Do { act })
+            v.describe_click_label(label)
+        } }
+    }
+}
+
+// ── the panel at the right ──────────────────────────────────────────────────
+
+priv fn side(s: State, room: ui.Size, mut v: ui.View<Msg>) {
+    let t = s.theme
+    put(mut v, "side", room.w - 332.0, 66.0) { mut v =>
+        let look = v.style(ui.Style { bg: .Some(hero.ink(t.overlay)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 14.0, shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.14 })
+        v.col("panel", ui.Box { w: .Fixed(320.0), h: .Fixed(std.f32.max(200.0, room.h - 132.0)), gap: 12.0, pad: all(16.0), style: look }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v => hero.text(mut v, "title", match s.panel { .Comments => "Comments", .Versions => "Versions", .Share => "Share", _ => "Keys" }, t, hero.Text { size: 16.0, face: ui.FACE_BOLD, width: .Fill }); knob(mut v, "close", .X, "Close the panel", false, t, .Show { panel: s.panel }) }
+            match s.panel { .Comments => comments(s, mut v), .Versions => versions(s, mut v), .Share => sharing(s, mut v), _ => keys(s, mut v) }
+        }
+    }
+}
+
+priv fn comments(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("say", ui.Box { gap: 8.0 }) { mut v =>
+        hero.input(mut v, "text", if s.say_at is .Some(_) { "About what you pressed" } else if s.sel.len() == 1 { "About what is selected" } else { "Say something" }, s.say, t, hero.Input { secondary: true }) { move text => .Say { text: move text } }
+        hero.button(mut v, "send", "Comment", t, hero.Button { size: .Sm, icon: .Some(.Send), disabled: std.text.trim(s.say) == "" }, .Said)
+    }
+    if std.text.trim(s.say) != "" { v.key(.Enter, ui.Mods {}, .Said) }
+    if s.talk.comments.len() == 0 { quiet(mut v, "none", "Nobody said anything yet. Press the comment tool and then the place it is about.", t) }
+    v.scroll("list", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        for x in s.talk.comments {
+            let sid = sid_of(x.sid)
+            let p = comment_spot(s, x)
+            v.col(sid, ui.Box { gap: 6.0, pad: all(12.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 12.0 }) }) { mut v =>
+                v.row("who", ui.Box { gap: 8.0, align: .Center }) { mut v => hero.avatar(mut v, "face", s.name_of(x.author), t, hero.Avatar { size: 22.0, color: .Accent }); hero.text(mut v, "name", s.name_of(x.author), t, hero.Text { size: 12.5, face: ui.FACE_MEDIUM, width: .Fill }); if x.resolved { hero.chip(mut v, "done", "Done", t, hero.Chip { color: .Success, size: .Sm }) } }
+                hero.text(mut v, "text", x.text, t, hero.Text { size: 13.5, width: .Fill })
+                v.row("do", ui.Box { gap: 4.0 }) { mut v => knob(mut v, "go", .MapPin, "Show where", false, t, .GoTo { x: p.x, y: p.y }); knob(mut v, "settle", .Check, if x.resolved { "Open again" } else { "Mark as done" }, x.resolved, t, .Settle { sid: sid.clone(), done: !x.resolved }); knob(mut v, "drop", .Trash2, "Delete the comment", false, t, .Unsay { sid: sid.clone() }) }
+            }
+        }
+    }
+}
+
+priv fn versions(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.button(mut v, "save", "Save a version", t, hero.Button { size: .Sm, icon: .Some(.Save) }, .SaveVersion)
+    quiet(mut v, "why", "To go back is safe: what is there now is saved first.", t)
+    v.scroll("list", ui.Box { h: .Fill, gap: 8.0 }) { mut v => for x in s.versions {
+        v.row(x.sid, ui.Box { gap: 8.0, align: .Center, pad: all(10.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 12.0 }) }) { mut v =>
+            v.col("words", ui.Box { gap: 3.0 }) { mut v => hero.text(mut v, "name", x.name, t, hero.Text { size: 13.5, face: ui.FACE_MEDIUM, width: .Fill }); quiet(mut v, "when", "${ago(s.now - x.made_at.to_i64())}, ${x.items} items", t) }
+            hero.button(mut v, "back", "Bring back", t, hero.Button { size: .Sm, variant: .Tertiary }, .BringBack { sid: x.sid.clone() })
+        }
+    } }
+}
+
+pub fn ago(seconds: i64) -> str { if seconds < 60 { "Just now" } else if seconds < 3600 { "${seconds / 60} min ago" } else if seconds < 86400 { "${seconds / 3600} h ago" } else if seconds < 172800 { "Yesterday" } else { "${seconds / 86400} days ago" } }
+
+priv fn sharing(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    quiet(mut v, "why", "Who has the code of a link becomes a member of this board.", t)
+    v.row("make", ui.Box { gap: 6.0 }) { mut v => for (key, label, role) in [("view", "Can view", whiteboard.share.Role.Viewer), ("comment", "Can comment", .Commenter), ("edit", "Can edit", .Editor)] { hero.button(mut v, key, label, t, hero.Button { size: .Sm, variant: .Tertiary }, .LinkMake { role }) } }
+    v.scroll("list", ui.Box { h: .Fill, gap: 8.0 }) { mut v => for x in s.links {
+        v.col(x.sid, ui.Box { gap: 4.0, pad: all(10.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 12.0 }) }) { mut v =>
+            v.row("line", ui.Box { align: .Center }) { mut v => hero.text(mut v, "role", match x.role { .Viewer => "Can view", .Commenter => "Can comment", .Editor => "Can edit" }, t, hero.Text { size: 13.5, face: ui.FACE_MEDIUM, width: .Fill }); knob(mut v, "drop", .Trash2, "Take the link away", false, t, .LinkDrop { sid: x.sid.clone() }) }
+            hero.text(mut v, "token", x.token, t, hero.Text { size: 11.5, face: ui.FACE_MONO, muted: true, width: .Fill })
+        }
+    } }
+}
+
+priv fn keys(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.scroll("list", ui.Box { h: .Fill, gap: 7.0 }) { mut v => for (key, what) in [("V  H", "Select, hand"), ("S  T  R  O", "Note, text, rectangle, ellipse"), ("L", "Connector"), ("P  E", "Pen, eraser"), ("F  M  K  :", "Frame, mindmap, kanban, emoji"), ("Space", "Hold it to move the board"), ("⌘ scroll", "Zoom"), ("+  –  0  1  2", "Zoom, 100%, all, selection"), ("↵", "Edit the text"), ("⌘Z  ⇧⌘Z", "Undo, redo"), ("⌘C  ⌘X  ⌘V  ⌘D", "Copy, cut, paste, duplicate"), ("⌘G  ⇧⌘G", "Group, ungroup"), ("⌘L", "Lock"), ("⌘]  ⌘[", "To the front, to the back"), ("← ↑ → ↓", "Move; with ⇧ ten times as far"), ("Tab  ↵", "In a mindmap: a child, one beside it"), ("⌘ while moving", "Do not snap")] {
+        v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v => hero.text(mut v, "key", key, t, hero.Text { size: 12.5, face: ui.FACE_MEDIUM, width: .Fixed(116.0) }); quiet(mut v, "what", what, t) }
+    } }
+}
