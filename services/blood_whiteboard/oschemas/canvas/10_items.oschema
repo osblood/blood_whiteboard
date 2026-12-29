@@ -57,6 +57,7 @@ Kanban = {
   columns: [KanbanColumn] # left to right
   compact: bool           # a card shows its title, and nothing else
   tinted:  bool           # a column has its color as its ground
+  card_height: f64        # at least, 20..1000; 0=as high as what is in it
 }
 KanbanColumn = {
   id:    str          # unique in its item; set by the server when ""
@@ -155,12 +156,19 @@ ConnectorEnd = {
   cap:      LineEnd = "none"
 }
 
+# A bend, board px.
+Bend = {
+  x: f64
+  y: f64
+}
+
 # Connector [rootobject]
 Connector = {
   board_sid:    str @ref(board:Board) @index
   from:         ConnectorEnd
   to:           ConnectorEnd
   route:        LineRoute = "curved"
+  bends:        [Bend]     # it goes through these, from start to end; []=its own way
   label:        str
   stroke:       str
   stroke_width: f64 = 2.0

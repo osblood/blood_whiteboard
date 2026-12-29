@@ -39,6 +39,7 @@ ConnectorEdit = {
   from?:         ConnectorEnd
   to?:           ConnectorEnd
   route?:        LineRoute
+  bends?:        [Bend]
   label?:        str
   stroke?:       str
   stroke_width?: f64
@@ -74,6 +75,36 @@ Changed = {
 
 # ── inside one item ─────────────────────────────────────────────────────────
 
+# Of the kanban itself; its columns and cards stay as they are. ?=keep
+KanbanEdit = {
+  item_sid:     str
+  title?:       str
+  compact?:     bool
+  tinted?:      bool
+  card_height?: f64
+}
+
+# Of the mindmap itself; its nodes stay as they are. ?=keep
+MindmapEdit = {
+  item_sid:    str
+  title?:      str
+  direction?:  MindmapDirection
+  branches?:   BranchLine
+  node_width?: f64
+  spacing?:    f64
+}
+
+# Of the calendar itself; its events stay as they are. ?=keep
+CalendarEdit = {
+  item_sid:         str
+  title?:           str
+  view?:            CalendarView
+  date?:            str
+  sunday_first?:    bool
+  weekends_hidden?: bool
+  week_numbers?:    bool
+}
+
 CardPut = {
   item_sid:  str
   column_id: str
@@ -108,6 +139,9 @@ service CanvasService {
   canvas_since(req: Since) -> Canvas @readonly                        # later changes, also removed ones
   canvas_change(req: Change) -> Changed
 
+  kanban_edit(req: KanbanEdit) -> Item
+  mindmap_edit(req: MindmapEdit) -> Item
+  calendar_edit(req: CalendarEdit) -> Item
   card_put(req: CardPut) -> Item
   column_put(req: ColumnPut) -> Item
   node_put(req: NodePut) -> Item

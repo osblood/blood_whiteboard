@@ -5,6 +5,8 @@ impl store.Rules for Comment {
     fn before(mut x: Self) fails { rpcbin.Fault } {
         whiteboard.check_number("x", x.x)?
         whiteboard.check_number("y", x.y)?
+        whiteboard.check_number("rotation", x.rotation)?
+        if !(x.size == 0.0 || (x.size >= 0.2 && x.size <= 5.0)) { fail store.refused("size: 0, or from 0.2 to 5") }
         if x.text.len() > 20000 { fail store.refused("text: at most 20000 bytes") }
     }
 }

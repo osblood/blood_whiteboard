@@ -14,6 +14,7 @@ Presence = {
   zoom:       f64   # 1.0=100%
   selected:   [str] # item sids
   presenting: bool  # others may follow its view
+  slide:      u32   # the frame it presents, as in Frame.slide; 0=none
 }
 
 PresenceSay = {
@@ -26,7 +27,20 @@ PresenceSay = {
   zoom:       f64 = 1.0
   selected:   [str]
   presenting: bool
+  slide:      u32
 }
+# An emoji that flies over the board of all who are there. Nothing of it is kept.
+BurstSay = {
+  board_sid: str
+  emoji:     str @nonblank
+}
+
+Burst = {
+  emoji:    str
+  user_sid: str
+  name:     str
+}
+
 PresenceLeave = {
   board_sid: str
   client:    str @nonblank
@@ -69,12 +83,13 @@ service SessionService {
   version:     "0.1.0"
   description: "Working together: live events, cursors, a timer, and versions of a board."
 
-  # canvas {revision, client}; talk {}; board {}; presence [Presence]; timer Timer
-  board_watch(board_sid: str) @sse(emits = ["canvas", "talk", "board", "presence", "timer"])
+  # canvas {revision, client}; talk {}; board {}; presence [Presence]; timer Timer; burst Burst
+  board_watch(board_sid: str) @sse(emits = ["canvas", "talk", "board", "presence", "timer", "burst"])
 
   presence_say(req: PresenceSay) -> [Presence]     # all who are there
   presence_leave(req: PresenceLeave) -> bool
 
+  burst(req: BurstSay) -> Burst
   timer_get(board_sid: str) -> Timer @readonly
   timer_start(req: TimerStart) -> Timer
   timer_stop(board_sid: str) -> Timer

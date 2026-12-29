@@ -628,7 +628,7 @@ pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fail
         .Minimap => s.minimap = !s.minimap
         .Grid => if s.board is .Some(b) {
             let pattern: whiteboard.board.BackgroundPattern = match b.background.pattern { .Dots => .Grid, .Grid => .Lines, .Lines => .Plain, .Plain => .Dots }
-            s.board = .Some(whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: s.board_sid(), background: .Some(whiteboard.board.Background { color: b.background.color.clone(), pattern }) })?)
+            s.board = .Some(whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: s.board_sid(), background: .Some(whiteboard.board.Background { pattern, ..b.background.clone() }) })?)
         }
     }
 }

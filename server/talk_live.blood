@@ -64,6 +64,8 @@ pub layer TalkApi.Live: TalkApi needs { whiteboard.Work } {
         }
         if req.x is .Some(v) { c.x = v }
         if req.y is .Some(v) { c.y = v }
+        if req.size is .Some(v) { c.size = v }
+        if req.rotation is .Some(v) { c.rotation = v }
         if req.resolved is .Some(v) {
             if c.parent_sid != "" { fail store.refused("resolved: that is for the first comment of a thread") }
             c.resolved = v

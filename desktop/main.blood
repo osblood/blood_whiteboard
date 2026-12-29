@@ -26,7 +26,7 @@ priv fn step(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net
             rpcbin.Fault { status: 3, code: -32053, .. } if i + 1 < WAYS => s.session = [],
             rpcbin.Fault { code: -32058, text, .. } => { s.session = []; s.offline = text.clone(); break },
             // The board one looks at is gone, or one may no longer see it.
-            rpcbin.Fault { .. } if msg is .Tick { .. } => { s.page = .Home; s.board = .None; s.writing = .None; s.slide = .None; s.turn += 1; notify(mut s, "This board is no longer there", "Someone removed it, or you are no longer a member", .Warning, mut cmds); try { ask_service(mut s, .Reload, mut cmds)? } catch { rpcbin.Fault { text, .. } => s.offline = text.clone() }; break },
+            rpcbin.Fault { .. } if msg is .Tick { .. } => { s.page = .Home; s.board = .None; dressed(mut s); s.writing = .None; s.slide = .None; s.turn += 1; notify(mut s, "This board is no longer there", "Someone removed it, or you are no longer a member", .Warning, mut cmds); try { ask_service(mut s, .Reload, mut cmds)? } catch { rpcbin.Fault { text, .. } => s.offline = text.clone() }; break },
             rpcbin.Fault { text, .. } => { s.grip = .None; notify(mut s, "That did not work", text, .Danger, mut cmds); break },
         }
     }

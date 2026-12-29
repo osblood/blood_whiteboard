@@ -25,7 +25,7 @@ pub fn home(s: State, mut v: ui.View<Msg>) {
                 for x in s.spaces { if s.space != "" && sid_of(x.sid) == s.space { title = x.name.clone() } }
                 hero.text(mut v, "title", title, t, hero.Text { size: 26.0, face: ui.FACE_BOLD, width: .Fill })
                 hero.search_field(mut v, "find", "Find a board", s.search, t, hero.Input { width: .Fixed(240.0) }) { move text => .Search { text: move text } }
-                hero.button(mut v, "new", "New board", t, hero.Button { icon: .Some(.Plus) }, .Make { template: 0 })
+                hero.button(mut v, "new", "New board", t, hero.Button { icon: .Some(.Plus) }, .Make { template: .Blank })
             }
             let cols = std.num.max(((v.width() - 216.0 - 56.0 + 16.0) / (CARD_W + 16.0)).to_i64(), 1).to_u64()
             if s.shelf is .Recent | .Templates && s.search == "" { starts(s, cols, mut v) }
@@ -59,17 +59,17 @@ priv fn place(mut v: ui.View<Msg>, key: str, icon: hero.theme.IconName, label: s
 /// What a new board can begin with.
 priv fn starts(s: State, cols: u64, mut v: ui.View<Msg>) {
     let t = s.theme
-    let list = templates()
+    let list = s.starts.clone()
     let y: u64 = 0
     while y * cols < list.len() {
         v.row_at("starts", y, ui.Box { gap: 16.0 }) { mut v => for n in y * cols..std.num.min(list.len(), (y + 1) * cols) {
             let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface)), hover_bg: .Some(hero.ink(t.surface_hover())), border: .Some(hero.ink(t.border)), hover_border: .Some(hero.ink(t.accent)), border_w: 1.0, radius: 14.0 })
             v.row("start$n", ui.Box { w: .Fixed(CARD_W), h: .Fixed(68.0), gap: 12.0, align: .Center, pad: sides(14.0, 0.0), style: look }) { mut v =>
-                v.row("badge", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.soft(.Accent, false))), radius: 11.0 }) }) { mut v => hero.hero_icon(mut v, "icon", list[n].icon, 19.0, t.soft_foreground(.Accent), "") }
-                v.col("words", ui.Box { gap: 3.0 }) { mut v => hero.text(mut v, "name", list[n].name, t, hero.Text { size: 14.0, face: ui.FACE_MEDIUM, width: .Fill }); hero.text(mut v, "about", list[n].about, t, hero.Text { size: 11.5, muted: true, width: .Fill }) }
+                v.row("badge", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.soft(.Accent, false))), radius: 11.0 }) }) { mut v => hero.hero_icon(mut v, "icon", icon_of(list[n].name), 19.0, t.soft_foreground(.Accent), "") }
+                v.col("words", ui.Box { gap: 3.0 }) { mut v => hero.text(mut v, "name", list[n].title, t, hero.Text { size: 14.0, face: ui.FACE_MEDIUM, width: .Fill }); hero.text(mut v, "about", list[n].about, t, hero.Text { size: 11.5, muted: true, width: .Fill }) }
             }
-            v.on_click(.Make { template: n })
-            v.describe_click_label("Start with ${list[n].name}")
+            v.on_click(.Make { template: list[n].name })
+            v.describe_click_label("Start with ${list[n].title}")
         } }
         y += 1
     }

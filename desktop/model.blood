@@ -29,7 +29,7 @@ pub enum Msg {
     Shelve { shelf: Shelf }
     Space { sid: str }
     Search { text: str }
-    Make { template: u64 }
+    Make { template: whiteboard.board.TemplateName }
     Open { sid: str }
     Star { sid: str }
     CopyBoard { sid: str }
@@ -128,6 +128,7 @@ pub struct State {
     pub notice: u64 = 0
     // Home
     pub shelf: Shelf = .Recent
+    pub starts: Vec<whiteboard.board.Template> = []
     pub space: str = ""
     pub search: str = ""
     pub spaces: Vec<whiteboard.board.Workspace> = []
@@ -238,7 +239,7 @@ pub fn State.end_spot(s: State, e: whiteboard.canvas.ConnectorEnd, other: whiteb
     (side_spot(p, side), side)
 }
 
-pub fn State.line_route(s: State, l: whiteboard.canvas.Connector) -> Vec<Spot> { route(s.end_spot(l.r#from, l.to), s.end_spot(l.to, l.r#from), l.route) }
+pub fn State.line_route(s: State, l: whiteboard.canvas.Connector) -> Vec<Spot> { through(s.end_spot(l.r#from, l.to), s.end_spot(l.to, l.r#from), l.bends, l.route) }
 
 pub fn State.hit_line(s: State, p: Spot) -> Option<u64> {
     let near = 7.0 / s.cam.zoom

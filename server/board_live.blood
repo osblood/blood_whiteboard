@@ -107,11 +107,16 @@ pub layer BoardApi.Live: BoardApi needs { whiteboard.Work } {
         all
     }
     fn board_open(board_sid: str) -> Board fails { rpcbin.Fault } { whiteboard.need_board(board_sid, .Viewer)? }
+    fn templates() -> std.Vec<Template> fails { rpcbin.Fault } { all_templates() }
     fn board_make(req: BoardMake) -> Board fails { rpcbin.Fault } {
         whiteboard.need_admin()?
         let to = target(req.workspace_sid)?
         let name = std.text.trim(req.name).clone()
-        if req.from_sid == "" { return make(to, if name == "" { "Untitled Board" } else { name }, req.description, .None, "", req.is_template)? }
+        if req.from_sid == "" {
+            let first: std.Option<whiteboard.Document> = if req.template == .Blank { .None } else { .Some(from_template(req.template)) }
+            return make(to, if name != "" { name } else if req.template == .Blank { "Untitled Board" } else { title_of(req.template) }, req.description, first, "", req.is_template)?
+        }
+        if req.template != .Blank { fail store.refused("template: not together with from_sid") }
         let old = whiteboard.need_board(req.from_sid, .Viewer)?
         let title = if name != "" { name } else if old.is_template { old.name.clone() } else { "${old.name} copy" }
         make(to, title, if req.description == "" { old.description } else { req.description }, .Some(whiteboard.document_of(old)?), req.from_sid, req.is_template)?

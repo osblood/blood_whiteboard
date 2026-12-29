@@ -35,6 +35,8 @@ pub fn card_rows(c: whiteboard.canvas.KanbanCard, wide: f64, f: f64, compact: bo
     (title, if words == "" { 0.0 } else { rows_for(words, wide - 20.0, 11.5 * f, 3).to_f64() * 15.0 + 4.0 }, if c.deadline != "" || c.tags.len() > 0 { 20.0 } else { 0.0 })
 }
 
+/// The height of a card in its kanban, which may ask for more.
+pub fn card_room(k: whiteboard.canvas.Kanban, c: whiteboard.canvas.KanbanCard, wide: f64, f: f64) -> f64 { std.f64.max(k.card_height, card_height(c, wide, f, k.compact)) }
 pub fn card_height(c: whiteboard.canvas.KanbanCard, wide: f64, f: f64, compact: bool) -> f64 { let (a, b, d) = card_rows(c, wide, f, compact); (27.0 + a + b + d) * f }
 
 priv fn column_width(k: whiteboard.canvas.Kanban, wide: f64) -> f64 { let n = std.num.max(k.columns.len(), 1).to_f64(); std.f64.max(40.0, (wide - PAD * (n + 1.0)) / n) }
@@ -43,7 +45,7 @@ priv fn column_width(k: whiteboard.canvas.Kanban, wide: f64) -> f64 { let n = st
 pub fn kanban_height(k: whiteboard.canvas.Kanban, wide: f64, f: f64) -> f64 {
     let w = column_width(k, wide) - 16.0
     let most = 0.0
-    for c in k.columns { let y = (HEAD + 38.0) * f; for d in c.cards { y += card_height(d, w, f, k.compact) + 8.0 }; most = std.f64.max(most, y) }
+    for c in k.columns { let y = (HEAD + 38.0) * f; for d in c.cards { y += card_room(k, d, w, f) + 8.0 }; most = std.f64.max(most, y) }
     most + 26.0 * f + PAD * 2.0
 }
 
@@ -57,7 +59,7 @@ pub fn kanban_parts(k: whiteboard.canvas.Kanban, a: Area, f: f64) -> Vec<Part> {
         out.push(Part { kind: .Column, id: c.id.clone(), index: i, at: Area { x, y: a.y + head, w: wide, h: std.f64.max(40.0, a.h - head - PAD) } })
         let y = a.y + head + 38.0 * f
         for m in 0..c.cards.len() {
-            let h = card_height(c.cards[m], wide - 16.0, f, k.compact)
+            let h = card_room(k, c.cards[m], wide - 16.0, f)
             if y + h > a.bottom() - PAD - 30.0 * f { break }
             out.push(Part { kind: .Card, id: c.cards[m].id.clone(), up: c.id.clone(), index: m, at: Area { x: x + 8.0, y, w: wide - 16.0, h } })
             y += h + 8.0

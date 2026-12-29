@@ -47,6 +47,7 @@ priv fn check_ids(what: str, ids: std.Vec<str>) fails { rpcbin.Fault } {
 
 priv fn tidy_kanban(mut k: Kanban) fails { rpcbin.Fault } {
     if k.columns.len() == 0 { fail store.refused("kanban: it has at least one column") }
+    if !(k.card_height == 0.0 || (k.card_height >= 20.0 && k.card_height <= 1000.0)) { fail store.refused("card_height: 0, or from 20 to 1000") }
     let ids = [c.id.clone() for c in k.columns if c.id != ""]
     for c in k.columns { for d in c.cards { if d.id != "" { ids.push(d.id.clone()) } } }
     check_ids("kanban", ids)?
@@ -151,6 +152,8 @@ impl store.Rules for Item {
 impl store.Rules for Connector {
     fn before(mut x: Self) fails { rpcbin.Fault } {
         for (name, v) in [("from.x", x.r#from.x), ("from.y", x.r#from.y), ("to.x", x.to.x), ("to.y", x.to.y), ("z", x.z)] { whiteboard.check_number(name, v)? }
+        if x.bends.len() > 100 { fail store.refused("bends: at most 100") }
+        for p in x.bends { whiteboard.check_number("bends", p.x)?; whiteboard.check_number("bends", p.y)? }
         whiteboard.check_color("stroke", x.stroke)?
         whiteboard.check_color("text_color", x.text_color)?
         if !(x.font_size == 0.0 || (x.font_size >= 1.0 && x.font_size <= 1000.0)) { fail store.refused("font_size: 0, or from 1 to 1000") }

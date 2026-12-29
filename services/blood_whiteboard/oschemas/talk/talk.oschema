@@ -9,6 +9,8 @@ Comment = {
   y:          f64
   text:       str @nonblank # md
   resolved:   bool          # of the thread
+  size:       f64           # 0.2..5, times the normal size of the pin; 0=1
+  rotation:   f64           # degrees clockwise
   author:     str           # user sid; set by the server
 }
 
@@ -28,6 +30,8 @@ CommentEdit = {
   x?:        f64
   y?:        f64
   resolved?: bool
+  size?:     f64
+  rotation?: f64
 }
 
 # Reaction [rootobject]

@@ -33,11 +33,7 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
         .Space { sid } => { s.space = sid.clone(); s.shelf = .Recent; refresh(mut s)? }
         .Search { text } => s.search = text.clone()
         .Make { template } => {
-            let all = templates()
-            let b = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: s.space.clone(), name: if template == 0 { "" } else { all[template].name.clone() } })?
-            let c = from_template(template, s.today())
-            c.board_sid = sid_of(b.sid)
-            if !is_nothing(c) { let _ = whiteboard.canvas.CanvasApi.canvas_change(c)? }
+            let b = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { workspace_sid: s.space.clone(), template })?
             enter(mut s, sid_of(b.sid), mut cmds)?
         }
         .Open { sid } => enter(mut s, sid, mut cmds)?
@@ -54,6 +50,7 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
             s.turn += 1
             s.page = .Home
             s.board = .None
+            dressed(mut s)
             s.slide = .None
             refresh(mut s)?
             // Last: when this fails one has left all the same.
@@ -130,13 +127,19 @@ pub fn notify(mut s: State, title: str, detail: str, color: hero.core.Color, mut
 priv const PICTURES: u64 = 24
 
 priv fn prefer(mut s: State, edit: whiteboard.users.PreferencesEdit) needs { whiteboard.users.UsersApi } fails { rpcbin.Fault } { liked(mut s, whiteboard.users.UsersApi.preferences_edit(edit)?) }
+/// Light or dark: as the board says, or else as one likes it.
+pub fn dressed(mut s: State) {
+    let dark = match (if s.board is .Some(b) { b.background.theme } else { whiteboard.board.BoardTheme.Own }) { .Own => s.likes.dark, .Dark => true, _ => false }
+    if dark != s.theme.is_dark() { s.theme = hero.theme.Theme.skin(if dark { .Dark } else { .Light }, s.theme.preset) }
+}
 priv fn liked(mut s: State, move p: whiteboard.users.Preferences) {
-    if p.dark != s.theme.is_dark() { s.theme = hero.theme.Theme.skin(if p.dark { .Dark } else { .Light }, s.theme.preset) }
     s.likes = move p
+    dressed(mut s)
 }
 
 priv fn refresh(mut s: State) needs { All } fails { rpcbin.Fault } {
     if s.me is .None { s.me = .Some(whiteboard.users.UsersApi.me()?); liked(mut s, whiteboard.users.UsersApi.preferences()?) }
+    if s.starts.len() == 0 { s.starts = whiteboard.board.BoardApi.templates()? }
     s.spaces = whiteboard.board.BoardApi.workspaces()?
     s.boards = whiteboard.board.BoardApi.boards("")?
     s.trash = whiteboard.board.BoardApi.trash()?
@@ -154,6 +157,7 @@ priv fn refresh(mut s: State) needs { All } fails { rpcbin.Fault } {
 priv fn enter(mut s: State, sid: str, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
     s.tool = .Select
     s.board = .Some(whiteboard.board.BoardApi.board_open(sid)?)
+    dressed(mut s)
     s.sel = []; s.sel_lines = []; s.part = ""; s.undo = []; s.redo = []; s.writing = .None; s.draft = .None; s.grip = .None; s.pop = .None; s.menu = .None; s.panel = .None; s.slide = .None; s.say_at = .None; s.before = []; s.before_lines = []
     s.tool = .Select
     s.fit = true

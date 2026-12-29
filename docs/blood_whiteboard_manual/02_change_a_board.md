@@ -23,12 +23,27 @@ or smaller; 16 is normal. The rest is in the content itself:
 
 | Content | Fields |
 |---|---|
-| `kanban` | `compact`, `tinted`; a column has `color` and `limit`, a card `color`, `tags`, `deadline`, `notes` |
+| `kanban` | `compact`, `tinted`, `card_height`; a column has `color` and `limit`, a card `color`, `tags`, `deadline`, `notes` |
 | `mindmap` | `direction`, `branches`, `node_width`, `spacing`; a node has `color`, `notes`, `link` |
 | `calendar` | `view`, `sunday_first`, `weekends_hidden`, `week_numbers`; an event has `color`, `time`, `notes` |
-| connector | `route`, `dash`, `stroke`, `stroke_width`, `font_size`, `text_color` |
+| connector | `route`, `bends`, `dash`, `stroke`, `stroke_width`, `font_size`, `text_color` |
 
-`node_width`, `spacing` and the `font_size` of a connector are 0 for the normal size.
+`node_width`, `spacing`, `card_height` and the `font_size` of a connector are 0 for the normal size.
+
+`kanban_edit`, `mindmap_edit` and `calendar_edit` change these settings and leave the cards, nodes and events alone. Use
+them, and `card_put`, `column_put`, `node_put` and `event_put`, when others may work in the same item: an `edit_items`
+with a whole `kanban` in it replaces what they did.
+
+The ground of the board is in `board_edit`: `background` has a color, a pattern, an image and a theme for everyone.
+
+## Begin with something on it
+
+`templates` lists what a new board can begin with; `board_make` takes the name as `template`.
+
+## While presenting
+
+`presence_say` tells where one looks and, with `slide`, which frame one presents. `burst` lets an emoji fly over the board
+of all who watch; it comes as the event `burst` and is not kept.
 
 ## A sid is of its kind
 

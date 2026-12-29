@@ -67,10 +67,12 @@ priv fn shown(s: State, i: whiteboard.canvas.Item, seen: Area) -> bool {
     true
 }
 
+pub fn ground_of(t: whiteboard.board.BoardTheme) -> str { match t { .Ocean => "#e0f2fe", .Warm => "#fdf3e3", .Minimal => "#ffffff", _ => "" } }
+
 priv fn ground(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
     let t = s.theme
     let b = if s.board is .Some(b) { b.background.clone() } else { whiteboard.board.Background {} }
-    fill(mut v, ui.Rect { x: 0.0, y: 0.0, w: room.w, h: room.h }, ink_of(b.color, hero.ink(t.background), 1.0), 0.0)
+    fill(mut v, ui.Rect { x: 0.0, y: 0.0, w: room.w, h: room.h }, ink_of(if b.color != "" { b.color } else { ground_of(b.theme) }, hero.ink(t.background), 1.0), 0.0)
     if b.pattern == .Plain || s.slide is .Some(_) { return }
     // The dots stay between 26 and 52 points from each other.
     let step = 32.0

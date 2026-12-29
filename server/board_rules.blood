@@ -8,5 +8,6 @@ impl store.Rules for Board {
     fn before(mut x: Self) fails { rpcbin.Fault } {
         if x.name.len() > 200 { fail store.refused("name: at most 200 bytes") }
         whiteboard.check_color("background", x.background.color)?
+        if x.background.image.len() > 8000000 { fail store.refused("background: an image has at most 8000000 bytes") }
     }
 }

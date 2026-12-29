@@ -35,7 +35,7 @@ pub layer SessionApi.Live: SessionApi needs { whiteboard.Work } {
         let me = whiteboard.users.mine()?
         whiteboard.Desk.arrive(req.board_sid, Presence {
             client: req.client.clone(), user_sid: (me.sid ?? "").clone(), name: me.name.clone(), color: me.color.clone(), x: req.x, y: req.y,
-            view_x: req.view_x, view_y: req.view_y, zoom: req.zoom, selected: req.selected.clone(), presenting: req.presenting,
+            view_x: req.view_x, view_y: req.view_y, zoom: req.zoom, selected: req.selected.clone(), presenting: req.presenting, slide: req.slide,
         }, whiteboard.now_ms())
         tell_who(req.board_sid)
     }
@@ -44,6 +44,14 @@ pub layer SessionApi.Live: SessionApi needs { whiteboard.Work } {
         let was = whiteboard.Desk.leave(req.board_sid, req.client)
         if was { let _ = tell_who(req.board_sid) }
         was
+    }
+    fn burst(req: BurstSay) -> Burst fails { rpcbin.Fault } {
+        let _ = whiteboard.need_board(req.board_sid, .Viewer)?
+        if req.emoji.len() > 32 { fail store.refused("emoji: one emoji") }
+        let me = whiteboard.users.mine()?
+        let b = Burst { emoji: req.emoji.clone(), user_sid: (me.sid ?? "").clone(), name: me.name.clone() }
+        whiteboard.Telling.tell(req.board_sid, "burst", std.json.encode(b))
+        b
     }
     fn timer_get(board_sid: str) -> Timer fails { rpcbin.Fault } {
         let _ = whiteboard.need_board(board_sid, .Viewer)?
