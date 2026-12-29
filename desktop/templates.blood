@@ -21,7 +21,7 @@ pub fn blank(kind: whiteboard.canvas.ItemKind, a: Area) -> whiteboard.canvas.Ite
 pub fn new_kanban(a: Area) -> whiteboard.canvas.Item {
     let i = blank(.Kanban, a)
     i.text = "Work"
-    let column = { title: str, color: str => whiteboard.canvas.KanbanColumn { id: "", title: title.clone(), color: color.clone() } }
+    let column: fn(str, str) -> whiteboard.canvas.KanbanColumn = { title, color => whiteboard.canvas.KanbanColumn { id: "", title: title.clone(), color: color.clone() } }
     i.kanban = .Some(whiteboard.canvas.Kanban { columns: [column("To do", "#6b7280"), column("Doing", "#3b82f6"), column("Done", "#22c55e")] })
     i
 }

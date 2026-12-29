@@ -1,0 +1,8 @@
+/// Program entry for `blood_whiteboard`.
+namespace whiteboard
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, Inside, Allocator } {
+        run_main()
+    }
+}

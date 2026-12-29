@@ -1,7 +1,7 @@
 /// How much memory the server keeps.
 namespace whiteboard
 
-extern service Allocator {
+pub extern service Allocator {
     @target(os: "linux") priv fn mallopt(what: i32, value: i32) -> i32 = "mallopt";
 }
 
