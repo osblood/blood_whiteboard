@@ -102,4 +102,5 @@ service BoardService {
 
   board_export(board_sid: str) -> str @readonly       # JSON, version 2
   board_import(req: BoardImport) -> Board
+  board_save(board_sid: str) -> str @readonly         # a program in hflow; hero_reflex runs it, and that makes the board again
 }

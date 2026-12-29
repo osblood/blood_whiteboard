@@ -31,6 +31,14 @@ pub fn mine() -> User needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller 
 }
 pub fn my_sid() -> str needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault } { (mine()?.sid ?? "").clone() }
 
+/// The user here who is this person: known by a key, or else the caller.
+pub fn same_as(p: whiteboard.talk.Person) -> str needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault } {
+    if !p.identity.starts_with("user:") && !p.identity.starts_with("peer:") { return my_sid()? }
+    let all = store.having<User>([store.word_cell("identity", p.identity)])?
+    if all.len() > 0 { return (all[0].sid ?? "").clone() }
+    store.set(User { name: p.name.clone(), color: p.color.clone(), identity: p.identity.clone() })?
+}
+
 /// What a user likes, or the defaults when nothing was said yet.
 priv fn liked(user_sid: str) -> Preferences needs { sql.Db, store.Place } fails { rpcbin.Fault } {
     for p in store.having<Preferences>([store.word_cell("user_sid", user_sid)])? { return p.clone() }

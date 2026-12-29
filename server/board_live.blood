@@ -173,6 +173,7 @@ pub layer BoardApi.Live: BoardApi needs { whiteboard.Work } {
         true
     }
     fn board_export(board_sid: str) -> str fails { rpcbin.Fault } { std.json.encode(whiteboard.document_of(whiteboard.need_board(board_sid, .Viewer)?)?) }
+    fn board_save(board_sid: str) -> str fails { rpcbin.Fault } { whiteboard.flow_of(whiteboard.need_board(board_sid, .Viewer)?)? }
     fn board_import(req: BoardImport) -> Board fails { rpcbin.Fault } {
         whiteboard.need_admin()?
         let d = whiteboard.read_document(req.document)?

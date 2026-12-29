@@ -20,25 +20,75 @@ priv fn as_seen(v: Vote, me: str) -> Vote {
     if x.state == .Open { x.ballots = [b.clone() for b in v.ballots if b.user_sid == me] }
     x
 }
+/// The sid that `new:<n>` stands for.
+priv fn nth(name: str, all: std.Vec<str>) -> str fails { rpcbin.Fault } {
+    let n = if name.starts_with("new:") { std.num.parse_u64(name[4..name.len()].clone()) ?? all.len() } else { all.len() }
+    if n >= all.len() { fail store.refused("`$name`: there are ${all.len()}, and it names one as new:<n>") }
+    all[n].clone()
+}
 priv fn vote_for(sid: str, role: whiteboard.share.Role) -> Vote needs { whiteboard.Work } fails { rpcbin.Fault } {
     let .Some(v) = store.find<Vote>(sid)? else { fail whiteboard.missing("vote `$sid`") }
     let _ = whiteboard.need_board(v.board_sid, role)?
     v
 }
 
+/// All that is said on a board, as the caller may see it.
+pub fn said_on_board(board_sid: str) -> Talk needs { whiteboard.Work } fails { rpcbin.Fault } {
+    let there: std.Set<str> = std.Set.new()
+    for i in whiteboard.canvas.items_on(board_sid)? { let _ = there.insert((i.sid ?? "").clone()) }
+    let me = if whiteboard.users.known()? is .Some(u) { (u.sid ?? "").clone() } else { "" }
+    let votes = [as_seen(v, me) for v in votes_on(board_sid)?]
+    votes.reverse()
+    // What was said on a removed item comes back with it.
+    Talk {
+        comments: [c.clone() for c in comments_on(board_sid)? if c.item_sid == "" || there.contains(c.item_sid)],
+        reactions: [r.clone() for r in reactions_on(board_sid)? if there.contains(r.item_sid)], votes,
+    }
+}
+
 pub layer TalkApi.Live: TalkApi needs { whiteboard.Work } {
     fn talk_open(board_sid: str) -> Talk fails { rpcbin.Fault } {
         let _ = whiteboard.need_board(board_sid, .Viewer)?
-        let there: std.Set<str> = std.Set.new()
-        for i in whiteboard.canvas.items_on(board_sid)? { let _ = there.insert((i.sid ?? "").clone()) }
-        let me = if whiteboard.users.known()? is .Some(u) { (u.sid ?? "").clone() } else { "" }
-        let votes = [as_seen(v, me) for v in votes_on(board_sid)?]
-        votes.reverse()
-        // What was said on a removed item comes back with it.
-        Talk {
-            comments: [c.clone() for c in comments_on(board_sid)? if c.item_sid == "" || there.contains(c.item_sid)],
-            reactions: [r.clone() for r in reactions_on(board_sid)? if there.contains(r.item_sid)], votes,
+        said_on_board(board_sid)?
+    }
+    fn talk_load(req: TalkLoad) -> Talk fails { rpcbin.Fault } {
+        whiteboard.need_admin()?
+        let _ = whiteboard.need_board(req.board_sid, .Editor)?
+        let who: std.Map<str, str> = std.Map.new()
+        for p in req.people { let _ = who.insert(p.sid.clone(), whiteboard.users.same_as(p)?) }
+        let me = whiteboard.users.my_sid()?
+        let made: std.Vec<str> = []
+        for x in req.comments {
+            let c = x.clone()
+            c.sid = .None
+            c.board_sid = req.board_sid.clone()
+            c.author = who.lookup(x.author) ?? me.clone()
+            if x.item_sid != "" { c.item_sid = nth(x.item_sid, req.item_sids)? }
+            if x.parent_sid != "" { c.parent_sid = nth(x.parent_sid, made)? }
+            if c.item_sid != "" && item_for(c.item_sid, .Editor)?.board_sid != req.board_sid { fail store.refused("item_sids: that item is on another board") }
+            made.push(store.set(c)?)
         }
+        for x in req.reactions {
+            let r = x.clone()
+            r.sid = .None
+            r.board_sid = req.board_sid.clone()
+            r.item_sid = nth(x.item_sid, req.item_sids)?
+            if item_for(r.item_sid, .Editor)?.board_sid != req.board_sid { fail store.refused("item_sids: that item is on another board") }
+            r.author = who.lookup(x.author) ?? me.clone()
+            let _ = store.set(r)?
+        }
+        for x in req.votes {
+            let v = x.clone()
+            v.sid = .None
+            v.board_sid = req.board_sid.clone()
+            for n in 0..v.ballots.len() {
+                v.ballots[n].item_sid = nth(x.ballots[n].item_sid, req.item_sids)?
+                v.ballots[n].user_sid = who.lookup(x.ballots[n].user_sid) ?? me.clone()
+            }
+            let _ = store.set(v)?
+        }
+        tell(req.board_sid)
+        said_on_board(req.board_sid)?
     }
     fn comment_add(req: CommentAdd) -> Comment fails { rpcbin.Fault } {
         let _ = whiteboard.need_board(req.board_sid, .Commenter)?

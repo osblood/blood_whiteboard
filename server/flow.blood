@@ -1,0 +1,230 @@
+/// A board as a program in hflow, the language of hero_reflex. Whoever runs it gets the board again, here or on another
+/// Hero. It calls the methods of our own contract and nothing else, so hero_reflex checks all of it before the first call.
+///
+/// What a program leaves out is what is empty: a word "", false, 0 and an empty list. Other defaults are written, as who
+/// reads a program back does not know them.
+namespace whiteboard
+
+/// Up to here each item is a step of its own, which one can read and change by hand. hero_reflex takes 1000 steps at most.
+priv const STEPS_MOST: u64 = 400
+/// How many items stand in one step when there are more.
+priv const IN_ONE: u64 = 100
+/// hero_reflex takes 16 MiB for one call.
+priv const FLOW_MOST: u64 = 15000000
+priv const TITLE: u64 = 60
+
+/// The names of what is on the board, as `new:<n>`.
+priv struct Names { priv items: Map<str, str>, priv comments: Map<str, str> }
+
+/// Text between quotes, as CEL reads it.
+pub fn quoted(text: str) -> str {
+    let out: Vec<str> = ["'"]
+    let from_ = 0u64
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let other = match b { '\\' => "\\\\", '\'' => "\\'", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t", _ => if b < 32 || b == 127 { "\\x${hex(b)}" } else { "" } }
+        if other == "" { continue }
+        out.push(text[from_..i].clone())
+        out.push(other)
+        from_ = i + 1
+    }
+    out.push(text[from_..text.len()].clone())
+    out.push("'")
+    std.text.join(out, "")
+}
+priv fn hex(b: u8) -> str { let all = "0123456789abcdef"; let (h, l) = ((b / 16).to_u64(), (b % 16).to_u64()); "${all[h..h + 1]}${all[l..l + 1]}" }
+
+/// Words for a comment: one line, not long, and no tab.
+priv fn in_short(text: str) -> str {
+    let line = std.text.trim(std.text.join([w.clone() for w in text.replace("\t", " ").replace("\r", " ").split("\n") if std.text.trim(w) != ""], " · ")).clone()
+    if line.len() <= TITLE { line } else { "${line[0..line.floor_char_boundary(TITLE)]}…" }
+}
+
+/// Set by the server, or the place of the row itself.
+priv fn is_ours(key: str) -> bool { let all: Vec<str> = ["sid", "revision", "created_at", "updated_at", "removed_at"]; all.contains(key) }
+/// A record or list is written even when there is nothing in it.
+priv fn is_needed(key: str) -> bool { let all: Vec<str> = ["id", "board_sid", "place", "look", "from", "to", "text", "kind", "background"]; all.contains(key) }
+
+priv fn is_empty(v: std.json.Value) -> bool {
+    match v {
+        .Null => true, .Bool { value } => !value, .Str { value } => value == "", .List { items } => items.len() == 0,
+        .Number { .. } => (std.num.parse_f64(std.json.encode(v)) ?? 1.0) == 0.0,
+        .Object { values, .. } => { for i in 0..values.len() { if !is_empty(values[i]) { return false } }; true }
+    }
+}
+/// A default that is not empty has to stand there, also when the value is.
+priv fn is_told(key: str) -> bool { let all: Vec<str> = ["stroke_width", "opacity", "font_size", "votes_each"]; all.contains(key) }
+
+/// A default that is the first word of its kind: it is what is read when nothing stands there.
+priv fn is_normal(key: str, v: std.json.Value) -> bool {
+    let .Str { value } = v else { return false }
+    match key { "shape" => value == "rectangle", "dash" => value == "solid", "font" => value == "sans", "side" => value == "auto", "cap" => value == "none", _ => false }
+}
+
+priv fn literal(v: std.json.Value, mut out: Vec<str>) {
+    match v {
+        .Null => out.push("null"),
+        .Bool { value } => out.push(if value { "true" } else { "false" }),
+        .Str { value } => out.push(quoted(value)),
+        .Number { .. } => out.push(std.json.encode(v)),
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() { if i > 0 { out.push(", ") }; literal(items[i], mut out) }
+            out.push("]")
+        }
+        .Object { keys, values } => {
+            out.push("{")
+            let first = true
+            for i in 0..keys.len() {
+                if is_ours(keys[i]) || is_normal(keys[i], values[i]) || (is_empty(values[i]) && !is_needed(keys[i]) && !(is_told(keys[i]) && !(values[i] is .Null))) { continue }
+                if !first { out.push(", ") }
+                first = false
+                out.push("${keys[i]}=")
+                literal(values[i], mut out)
+            }
+            out.push("}")
+        }
+    }
+}
+/// Any row or record as hflow writes it.
+pub fn as_literal<T: std.Json>(x: T) -> str {
+    let out: Vec<str> = []
+    // What we wrote ourselves is JSON.
+    if (try std.json.decode_value_bytes(std.bytes.of_str(std.json.encode(x)), 64)) is .Ok(v) { literal(v, mut out) }
+    std.text.join(out, "")
+}
+
+/// Steps that make a list, and the expression that is the whole list.
+priv fn listed(kind: str, type_: str, rows: Vec<str>, about: Vec<str>, names: Vec<str>, mut out: Vec<str>) -> str {
+    if rows.len() == 0 { return "[]" }
+    if rows.len() <= STEPS_MOST {
+        for i in 0..rows.len() {
+            if about[i] != "" { out.push("# ${about[i]}\n") }
+            out.push("${names[i]}: blood_whiteboard/$type_ = ${rows[i]}\n")
+        }
+        return "[${std.text.join(names, ", ")}]"
+    }
+    let parts: Vec<str> = []
+    let n: u64 = 0
+    while n < rows.len() {
+        let end = std.num.min(n + IN_ONE, rows.len())
+        let name = "${kind}s_${parts.len() + 1}"
+        out.push("$name: [blood_whiteboard/$type_] = [\n    ${std.text.join(rows.slice(n, end), ",\n    ")}\n]\n")
+        parts.push(name)
+        n = end
+    }
+    "[${std.text.join(parts, ", ")}].flatten()"
+}
+
+/// `Plan for 2027` is `plan_for_2027`.
+priv fn flow_name(title: str) -> str {
+    let out: Vec<str> = []
+    let gap = false
+    let low = std.text.lower(title)
+    for i in 0..low.len() {
+        let b = low.byte(i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { if gap && out.len() > 0 { out.push("_") }; gap = false; out.push(low[i..i + 1].clone()) } else { gap = true }
+        if out.len() >= 40 { break }
+    }
+    "whiteboard_${if out.len() == 0 { "board" } else { std.text.join(out, "") }}"
+}
+
+pub fn flow_of(b: whiteboard.board.Board) -> str needs { Work } fails { rpcbin.Fault } {
+    let sid = b.sid ?? ""
+    let d = document_of(b)?
+    // Of a vote that is open the program has only the ballots of who saves, as nobody sees the others.
+    let talk = whiteboard.talk.said_on_board(sid)?
+    talk.votes.reverse()
+    let names = Names { items: Map.new(), comments: Map.new() }
+    for n in 0..d.items.len() { let _ = names.items.insert((d.items[n].sid ?? "").clone(), "new:$n") }
+    let title = quoted(b.name)
+    let shown = in_short(b.name).replace("\"", "'").replace("\\", "/")
+    let out: Vec<str> = []
+    out.push("# The whiteboard \"$shown\". Running this makes it, as a new board: ${d.items.len()} items and ${d.connectors.len()} connectors.\n")
+    out.push("flow ${flow_name(b.name)} \"$shown\"\nfolder blood_whiteboard\non_failure fail_fast\n\n")
+    out.push("# Name of the new board. A taken one gets a number.\ninput name: string = $title\n# Workspace it comes in; empty is the first one.\ninput workspace_sid: string = ''\n\n")
+    let described = if b.description == "" { "" } else { ", description=${quoted(b.description)}" }
+    out.push("board = blood_whiteboard.board.board_make(req={name=name, workspace_sid=workspace_sid$described${if b.is_template { ", is_template=true" } else { "" }}})\n    no retry\nboard_sid = validate board.sid as string\n")
+    out.push("ground = blood_whiteboard.board.board_edit(req={sid=board_sid, background=${as_literal(Ground { background: b.background.clone() })[12..].clone()})\n\n")
+    let (rows, about, steps): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for n in 0..d.items.len() {
+        let i = d.items[n].clone()
+        i.author = ""
+        i.board_sid = ""
+        i.frame_sid = names.items.lookup(i.frame_sid) ?? ""
+        rows.push(as_literal(i))
+        about.push(in_short(i.text))
+        steps.push("${store.word(i.kind)}_${n + 1}")
+    }
+    let items = listed("item", "canvas/Item", rows, about, steps, mut out)
+    let (lines, line_about, line_steps): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for x in d.connectors {
+        let c = x.clone()
+        // An end on an item that is gone has no place to go.
+        if (c.r#from.item_sid != "" && !names.items.contains(c.r#from.item_sid)) || (c.to.item_sid != "" && !names.items.contains(c.to.item_sid)) { continue }
+        c.author = ""
+        c.board_sid = ""
+        c.r#from.item_sid = names.items.lookup(c.r#from.item_sid) ?? ""
+        c.to.item_sid = names.items.lookup(c.to.item_sid) ?? ""
+        lines.push(as_literal(c))
+        line_about.push(in_short(c.label))
+        line_steps.push("line_${lines.len()}")
+    }
+    let connectors = listed("line", "canvas/Connector", lines, line_about, line_steps, mut out)
+    if rows.len() + lines.len() > 0 {
+        out.push("\n# All of it in one step. new:3 is the fourth item, for a frame or the end of a connector.\n")
+        out.push("drawn = blood_whiteboard.canvas.canvas_change(req={board_sid=board_sid, add_items=$items, add_connectors=$connectors})\n    no retry\n    after ground\n")
+    }
+    if d.items.len() + d.connectors.len() > 10000 { fail store.refused("a board with more than 10000 items and connectors does not go in one program") }
+    said(talk, mut names, rows.len() > 0, rows.len() + lines.len() > 0, mut out)?
+    out.push("\non fail\n# A board that is not whole does not stay.\nin_trash = blood_whiteboard.board.board_trash(board_sid=board_sid)\n    after board_sid\nremoved = blood_whiteboard.board.board_purge(board_sid=board_sid)\n    after in_trash\n\noutput board_sid\n")
+    let text = std.text.join(out, "")
+    if text.len() > FLOW_MOST { fail store.refused("this board is too large for a program: ${text.len() / 1000000} MB, and hero_reflex takes 15. Images inside it are most of that; give them a URL") }
+    text
+}
+@derive(std.Json) priv struct Ground { priv background: whiteboard.board.Background }
+
+/// The comments, reactions and votes, with who said them.
+priv fn said(t: whiteboard.talk.Talk, mut n: Names, some_items: bool, drawn: bool, mut out: Vec<str>) needs { Work } fails { rpcbin.Fault } {
+    let there = [c.clone() for c in t.comments if c.item_sid == "" || n.items.contains(c.item_sid)]
+    // The first of a thread stands before its replies.
+    let comments = [c.clone() for c in there if c.parent_sid == ""]
+    for c in there { if c.parent_sid != "" { comments.push(c.clone()) } }
+    let reactions = [r.clone() for r in t.reactions if n.items.contains(r.item_sid)]
+    if comments.len() + reactions.len() + t.votes.len() == 0 { return () }
+    let who: Vec<str> = []
+    let (c_rows, r_rows, v_rows): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for k in 0..comments.len() { let _ = n.comments.insert((comments[k].sid ?? "").clone(), "new:$k") }
+    for x in comments {
+        let c = x.clone()
+        c.board_sid = ""
+        c.item_sid = n.items.lookup(c.item_sid) ?? ""
+        c.parent_sid = n.comments.lookup(c.parent_sid) ?? ""
+        if !who.contains(c.author) { who.push(c.author.clone()) }
+        c_rows.push(as_literal(c))
+    }
+    for x in reactions {
+        let r = x.clone()
+        r.board_sid = ""
+        r.item_sid = n.items.lookup(r.item_sid) ?? ""
+        if !who.contains(r.author) { who.push(r.author.clone()) }
+        r_rows.push(as_literal(r))
+    }
+    for x in t.votes {
+        let v = x.clone()
+        v.board_sid = ""
+        v.ballots = [b.clone() for b in x.ballots if n.items.contains(b.item_sid)]
+        for k in 0..v.ballots.len() {
+            if !who.contains(v.ballots[k].user_sid) { who.push(v.ballots[k].user_sid.clone()) }
+            v.ballots[k].item_sid = n.items.lookup(v.ballots[k].item_sid) ?? ""
+        }
+        v_rows.push(as_literal(v))
+    }
+    let people: Vec<str> = []
+    for sid in who { if store.find<whiteboard.users.User>(sid)? is .Some(u) { people.push("{sid=${quoted(sid)}, name=${quoted(u.name)}, color=${quoted(u.color)}, identity=${quoted(u.identity)}}") } }
+    out.push("\n# What was said on it, by whom.\n")
+    if some_items { out.push("placed = drawn.?items.orValue([])\n") }
+    out.push("talk = blood_whiteboard.talk.talk_load(req={board_sid=board_sid, item_sids=${if some_items { "placed.map(i, has(i.sid), i.sid)" } else { "[]" }},\n    people=${rows_in(people)},\n    comments=${rows_in(c_rows)},\n    reactions=${rows_in(r_rows)},\n    votes=${rows_in(v_rows)}})\n    no retry\n")
+    if drawn && !some_items { out.push("    after drawn\n") }
+}
+priv fn rows_in(all: Vec<str>) -> str { if all.len() == 0 { "[]" } else { "[\n        ${std.text.join(all, ",\n        ")}\n    ]" } }
