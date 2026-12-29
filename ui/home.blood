@@ -7,6 +7,7 @@ pub fn home(s: State, mut v: ui.View<Msg>) {
     let t = s.theme
     v.row("home", ui.Box { h: .Fill }) { mut v =>
         v.col("side", ui.Box { w: .Fixed(216.0), h: .Fill, gap: 4.0, pad: sides(12.0, 18.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)) }) }) { mut v =>
+            if std.os.target() is .MacOs { v.spacer("lights", .Fill, .Fixed(24.0)) }
             v.row("logo", ui.Box { gap: 10.0, align: .Center, pad: sides(6.0, 0.0) }) { mut v => hero.hero_icon(mut v, "mark", .SquarePen, 22.0, t.accent, ""); hero.text(mut v, "name", "Whiteboard", t, hero.Text { size: 17.0, face: ui.FACE_BOLD, width: .Fill }) }
             v.spacer("a", .Hug, .Fixed(14.0))
             for (shelf, icon, label) in [(Shelf.Recent, hero.theme.IconName.Clock, "Recent"), (.Starred, .Star, "Starred"), (.Templates, .LayoutGrid, "Templates"), (.Trash, .Trash2, "Trash")] { place(mut v, label, icon, label, s.shelf == shelf && s.space == "", t, .Shelve { shelf }) }
