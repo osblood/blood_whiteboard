@@ -14,6 +14,7 @@ make app-test    # the main work, in windows off the screen, on the real service
 
 - **Boards**: recent, starred, by workspace, search, six templates, copy, trash, restore.
 - **On a board**: notes, text, 14 shapes, connectors that stay attached, pen, highlighter, eraser, frames, emoji, mindmap, kanban, calendar, document. Move, resize, turn, align, spread, group, lock, snap, undo, redo.
+- **Save**: the board as a program in hflow, or as JSON, in the folder Downloads. `scripts/load_board.py FILE.hflow` makes a board from the program.
 - **Moving around**: scroll to move, pinch or ⌘ with scroll to zoom where the pointer is. The settings turn the direction around, or let scrolling zoom.
 - **Text is Markdown**, on notes, shapes, texts and documents: titles, lists, tasks, quotes, code, tables, links. A bar and keys for all of it; ⌘⇧↵ opens it large with the preview beside it.
 - **A mindmap by keys**: ⇥ a daughter, ↵ a peer, ⇧↵ one above, ⇧⇥ a level out, ⌘↑ ⌘↓ to move, arrows to go around, letters to rename. The selected node shows a plus for each and the keys at the bottom.

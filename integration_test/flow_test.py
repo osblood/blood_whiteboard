@@ -4,28 +4,12 @@
 It works on the real blood_whiteboard and the real hero_reflex. The boards, the flow and the runs it makes go at the end.
 CHECK_ONLY=1: hero_reflex only checks the programs. First: make build tools run
 """
-import http.client, json, os, pathlib, re, socket, subprocess, sys, time
+import os, pathlib, re, subprocess, sys, time
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-SOCKET = pathlib.Path.home() / "hero/var/sockets/local/hero_reflex/rpc.sock"
 SERVICE = "blood_whiteboard"
-ENDED = ("succeeded", "failed", "cancelled", "unknown")
-
-
-class Reflex(http.client.HTTPConnection):
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX)
-        self.sock.settimeout(60)
-        self.sock.connect(str(SOCKET))
-
-
-def ask(domain, method, params):
-    c = Reflex("local")
-    c.request("POST", f"/api/{domain}/rpc", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
-    said = json.loads(c.getresponse().read())
-    if "error" in said:
-        raise RuntimeError(f"{method}: {said['error']}")
-    return said["result"]
+sys.path.insert(0, str(REPO / "scripts"))
+from load_board import check, run
 
 
 def work(what, more=""):
@@ -33,31 +17,6 @@ def work(what, more=""):
     if done.returncode:
         raise RuntimeError(f"{what}: {done.stderr}")
     return done.stdout
-
-
-def check(program):
-    r = ask("check", "check_document", {"req": {"format": "hflow", "content": program, "save": False, "store": False}})
-    wrong = [d for d in r["diagnostics"] if d["severity"] == "error"]
-    if wrong or not r["valid"]:
-        raise RuntimeError("hero_reflex refuses it:\n" + "\n".join(f"  line {d['line']}: {d['code']} {d['message'][:300]}" for d in wrong[:8]))
-
-
-def run(program, inputs):
-    """Runs it, and gives the sid of the board it made."""
-    flow = ask("define", "flow_import", {"req": {"format": "hflow", "content": program, "overwrite": True, "note": "test"}})["flow_sid"]
-    try:
-        started = ask("run", "run_flow", {"req": {"flow_sid": flow, "inputs": json.dumps(inputs), "label": "test"}})
-        if not started["started"]:
-            raise RuntimeError(f"not started: {started['errors']}")
-        end = time.time() + 50
-        while (r := ask("run", "run_get", {"sid": started["run_sid"]}))["status"] not in ENDED and time.time() < end:
-            time.sleep(0.2)
-        ask("run", "run_remove", {"run_sid": started["run_sid"]})
-        if r["status"] != "succeeded":
-            raise RuntimeError(f"the run {r['status']} at {r.get('failed_step')}: {r.get('error')}")
-        return json.loads(r["outputs"]["preview"])["board_sid"]
-    finally:
-        ask("define", "flow_remove", {"flow_sid": flow})
 
 
 def there_and_back(title, what, more=""):

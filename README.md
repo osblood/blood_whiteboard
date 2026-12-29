@@ -10,7 +10,7 @@ make run              # builds it, installs it as blood_whiteboard, and starts i
 make build tools test-integration   # a real server, 16 people at once, and a kill -9
 ```
 
-It needs Blood 0.0.25, and `blood_lib` and `blood_oschema` beside this repo. `make setup` installs what is missing.
+It needs Blood 0.0.26, and `blood_lib` and `blood_oschema` beside this repo. `make setup` installs what is missing.
 
 | Folder | What it holds |
 |---|---|

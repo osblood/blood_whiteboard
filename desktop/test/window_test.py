@@ -5,7 +5,7 @@
 
 Six windows work side by side, each on boards of its own whose names start with test_; all of them take them away again.
 """
-import os, re, sys, threading, time, traceback
+import glob, os, re, sys, threading, time, traceback
 
 LIB = os.environ.get("BLOOD_LIB") or os.path.expanduser("~/hero/code/blood_lib")
 sys.path.insert(0, f"{LIB}/testing")
@@ -123,6 +123,10 @@ def draw(w, me):
     w.click("Vote"); w.click("Close the vote")
     w.click("Settings"); w.picture("settings"); w.key("Escape")
     w.click("Timer"); w.click("3 min"); w.sees('text "2:5'); w.click("Timer"); w.click("Stop the timer")
+    w.click("Save as a program"); made = lambda: glob.glob(os.path.expanduser(f"~/Downloads/{me}-*.hflow"))
+    w.until("no program in Downloads", lambda: made() and os.path.getsize(made()[0]))
+    program = open(made()[0]).read(); [os.remove(f) for f in made()]
+    assert program.startswith("# The whiteboard") and "canvas_change" in program and "Hello board" in program, program[:600]
 
 
 def write(w, me):

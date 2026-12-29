@@ -24,6 +24,12 @@ end, also after a mistake.
 It does not call through hero_router as JSON: that needs a router that reads the schemas inside a
 program, or a build that the build farm knows.
 
+# Save and load
+
+`integration_test/flow_test.py`, about 10 seconds, needs hero_reflex as well. It makes a board with every kind of thing
+on it, and one with 900 notes. Each is saved as a program, which hero_reflex checks and runs. The board that comes out
+is saved too, and both programs must be the same.
+
 # Unit tests
 
 `make test` runs them, in memory. `server/roles_tests.blood` calls every method as each role. A new method that is not
