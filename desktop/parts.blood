@@ -1,0 +1,213 @@
+/// What is inside a kanban, a mindmap and a calendar, and where. Painting and the pointer both ask here.
+namespace whiteboard_app
+
+@derive(Copy, Eq, Show) pub enum PartKind { Title, Column, Card, AddCard, AddColumn, Node, Fold, Day, Event, Back, Next }
+
+/// `id`: of the card, column, node or event; the day as YYYY-MM-DD. `up`: the column of a card.
+pub struct Part { pub kind: PartKind, pub id: str = "", pub up: str = "", pub at: Area, pub index: u64 = 0 }
+
+pub fn sid_of(sid: Option<str>) -> str { (sid ?? "").clone() }
+
+priv const HEAD: f64 = 44.0
+priv const PAD: f64 = 10.0
+pub const NODE_W: f64 = 150.0
+pub const NODE_H: f64 = 40.0
+
+pub fn card_height(c: whiteboard.canvas.KanbanCard) -> f64 { if c.deadline != "" || c.tags.len() > 0 { 64.0 } else { 44.0 } }
+
+pub fn kanban_parts(k: whiteboard.canvas.Kanban, a: Area) -> Vec<Part> {
+    let out: Vec<Part> = [Part { kind: .Title, at: Area { x: a.x, y: a.y, w: a.w - 48.0, h: HEAD } }, Part { kind: .AddColumn, at: Area { x: a.right() - 40.0, y: a.y + 8.0, w: 28.0, h: 28.0 } }]
+    let n = std.num.max(k.columns.len(), 1).to_f64()
+    let wide = std.f64.max(40.0, (a.w - PAD * (n + 1.0)) / n)
+    for i in 0..k.columns.len() {
+        let c = k.columns[i]
+        let x = a.x + PAD + i.to_f64() * (wide + PAD)
+        out.push(Part { kind: .Column, id: c.id.clone(), index: i, at: Area { x, y: a.y + HEAD, w: wide, h: std.f64.max(40.0, a.h - HEAD - PAD) } })
+        let y = a.y + HEAD + 38.0
+        for m in 0..c.cards.len() {
+            let h = card_height(c.cards[m])
+            if y + h > a.bottom() - PAD - 30.0 { break }
+            out.push(Part { kind: .Card, id: c.cards[m].id.clone(), up: c.id.clone(), index: m, at: Area { x: x + 8.0, y, w: wide - 16.0, h } })
+            y += h + 8.0
+        }
+        out.push(Part { kind: .AddCard, id: c.id.clone(), index: i, at: Area { x: x + 8.0, y: std.f64.min(y, a.bottom() - PAD - 28.0), w: wide - 16.0, h: 26.0 } })
+    }
+    out
+}
+
+/// The mindmap as it stands by itself, from 0,0: each node that shows, and the size of all.
+pub fn mind_layout(m: whiteboard.canvas.Mindmap) -> (Vec<(u64, Area)>, f64, f64) {
+    let out: Vec<(u64, Area)> = []
+    if m.nodes.len() == 0 { return (out, NODE_W, NODE_H) }
+    let down = m.direction == .Down
+    let end = lay(m, 0, 0, 0.0, down, mut out)
+    let (w, h) = (NODE_W, NODE_H)
+    for (_, a) in out { w = std.f64.max(w, a.right()); h = std.f64.max(h, a.bottom()) }
+    let _ = end
+    (out, w, h)
+}
+
+/// Lays a node with all under it from `at` on, and says where the next may begin.
+priv fn lay(m: whiteboard.canvas.Mindmap, i: u64, depth: u64, at_: f64, down: bool, mut out: Vec<(u64, Area)>) -> f64 {
+    let (along, gap): (f64, f64) = if down { (NODE_W, 20.0) } else { (NODE_H, 14.0) }
+    let next = at_
+    let kids: Vec<u64> = if m.nodes[i].collapsed || depth > 60 { [] } else { [k for k in 1..m.nodes.len() if k != i && (m.nodes[k].parent == m.nodes[i].id || (i == 0 && m.nodes[k].parent == ""))] }
+    let first = out.len()
+    for k in kids { next = lay(m, k, depth + 1, next, down, mut out) + gap }
+    let mid = at_
+    if kids.len() > 0 {
+        next -= gap
+        // In the middle of its children.
+        let (lo, hi) = (next, at_)
+        for n in first..out.len() { let (k, a) = out[n]; if kids.contains(k) { let v = if down { a.x } else { a.y }; lo = std.f64.min(lo, v); hi = std.f64.max(hi, v) } }
+        mid = (lo + hi) / 2.0
+    }
+    let far = depth.to_f64()
+    out.push((i, if down { Area { x: mid, y: far * (NODE_H + 46.0), w: NODE_W, h: NODE_H } } else { Area { x: far * (NODE_W + 56.0), y: mid, w: NODE_W, h: NODE_H } }))
+    std.f64.max(next, at_ + along)
+}
+
+/// How much larger than by itself a mindmap is shown.
+pub fn mind_scale(m: whiteboard.canvas.Mindmap, a: Area) -> f64 { let (_, w, _) = mind_layout(m); std.f64.max(0.05, a.w / w) }
+
+pub fn mind_parts(m: whiteboard.canvas.Mindmap, a: Area) -> Vec<Part> {
+    let (all, w, _) = mind_layout(m)
+    let k = a.w / w
+    let out: Vec<Part> = []
+    for (i, n) in all {
+        let r = Area { x: a.x + n.x * k, y: a.y + n.y * k, w: n.w * k, h: n.h * k }
+        if m.nodes[i].collapsed || (m.nodes.any() { x => x.parent == m.nodes[i].id }) {
+            let c = if m.direction == .Down { Spot { x: r.middle().x, y: r.bottom() } } else { Spot { x: r.right(), y: r.middle().y } }
+            out.push(Part { kind: .Fold, id: m.nodes[i].id.clone(), index: i, at: Area { x: c.x - 8.0 * k, y: c.y - 8.0 * k, w: 16.0 * k, h: 16.0 * k } })
+        }
+        out.push(Part { kind: .Node, id: m.nodes[i].id.clone(), index: i, at: r })
+    }
+    out
+}
+
+// ── days ────────────────────────────────────────────────────────────────────
+
+/// Days since 1 January 1970.
+pub fn day_number(y: i64, m: i64, d: i64) -> i64 {
+    let a = if m <= 2 { y - 1 } else { y }
+    let era = if a >= 0 { a / 400 } else { (a - 399) / 400 }
+    let yoe = a - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+pub fn date_of(day: i64) -> (i64, i64, i64) {
+    let z = day + 719468
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 }
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn day_text(day: i64) -> str { let (y, m, d) = date_of(day); "$y-${two(m)}-${two(d)}" }
+
+/// The day that YYYY-MM-DD says.
+pub fn day_of(text: str) -> Option<i64> {
+    let p = text.split("-")
+    if p.len() != 3 { return .None }
+    let (y, m, d) = (std.num.parse_i64(p[0]) ?? 0, std.num.parse_i64(p[1]) ?? 0, std.num.parse_i64(p[2]) ?? 0)
+    if y < 1 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    .Some(day_number(y, m, d))
+}
+
+/// 0 is Monday.
+pub fn weekday(day: i64) -> i64 { let n = (day + 3) % 7; if n < 0 { n + 7 } else { n } }
+
+pub const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+pub const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+/// The first day that shows, and how many weeks.
+pub fn calendar_from(c: whiteboard.canvas.Calendar, today: i64) -> (i64, i64) {
+    let day = day_of(c.date) ?? today
+    if c.r#view == .Month { let (y, m, _) = date_of(day); let first = day_number(y, m, 1); return (first - weekday(first), 6) }
+    (day - weekday(day), 1)
+}
+
+/// The day a calendar shows after one step back or on.
+pub fn calendar_step(c: whiteboard.canvas.Calendar, by: i64, today: i64) -> str {
+    let day = day_of(c.date) ?? today
+    if c.r#view != .Month { return day_text(day + by * if c.r#view == .Week { 7 } else { 1 }) }
+    let (y, m, _) = date_of(day)
+    let n = y * 12 + m - 1 + by
+    day_text(day_number(n / 12, n % 12 + 1, 1))
+}
+
+pub fn calendar_parts(c: whiteboard.canvas.Calendar, a: Area, today: i64) -> Vec<Part> {
+    let out: Vec<Part> = [
+        Part { kind: .Title, at: Area { x: a.x, y: a.y, w: a.w - 80.0, h: HEAD } }
+        Part { kind: .Back, at: Area { x: a.right() - 72.0, y: a.y + 8.0, w: 28.0, h: 28.0 } }
+        Part { kind: .Next, at: Area { x: a.right() - 38.0, y: a.y + 8.0, w: 28.0, h: 28.0 } }
+    ]
+    let (first, weeks): (i64, i64) = if c.r#view == .Day { (day_of(c.date) ?? today, 1) } else { calendar_from(c, today) }
+    let days: i64 = if c.r#view == .Day { 1 } else { 7 }
+    let top = a.y + HEAD + 22.0
+    let (w, h) = (a.w / days.to_f64(), std.f64.max(10.0, (a.bottom() - top) / weeks.to_f64()))
+    for n in 0..days * weeks {
+        let id = day_text(first + n)
+        let cell = Area { x: a.x + (n % days).to_f64() * w, y: top + (n / days).to_f64() * h, w, h }
+        let y = cell.y + 20.0
+        for i in 0..c.events.len() {
+            if c.events[i].date != id || y + 17.0 > cell.bottom() { continue }
+            out.push(Part { kind: .Event, id: c.events[i].id.clone(), up: id.clone(), index: i, at: Area { x: cell.x + 3.0, y, w: cell.w - 6.0, h: 16.0 } })
+            y += 18.0
+        }
+        out.push(Part { kind: .Day, id: move id, at: cell })
+    }
+    out
+}
+
+// ── of an item ──────────────────────────────────────────────────────────────
+
+pub fn parts_of(i: whiteboard.canvas.Item, today: i64) -> Vec<Part> {
+    let a = area_of(i.place)
+    if i.kanban is .Some(k) { return kanban_parts(k, a) }
+    if i.mindmap is .Some(m) { return mind_parts(m, a) }
+    if i.calendar is .Some(c) { return calendar_parts(c, a, today) }
+    []
+}
+
+/// The part under a point: small ones before the large ones they lie on.
+pub fn part_at(i: whiteboard.canvas.Item, p: Spot, today: i64) -> Option<Part> {
+    let best: Option<Part> = .None
+    let least = 0.0
+    for x in parts_of(i, today) { if x.at.has(p) && (best is .None || x.at.w * x.at.h < least) { least = x.at.w * x.at.h; best = .Some(x.clone()) } }
+    best
+}
+
+/// Takes a card out of its column and puts it in another, before the card at `index`.
+pub fn card_moved(k: whiteboard.canvas.Kanban, card: str, column: str, index: u64) -> whiteboard.canvas.Kanban {
+    let out = k.clone()
+    let held: Option<whiteboard.canvas.KanbanCard> = .None
+    for c in 0..out.columns.len() { for n in 0..out.columns[c].cards.len() { if out.columns[c].cards[n].id == card { held = .Some(out.columns[c].cards[n].clone()) } } }
+    let .Some(x) = held else { return out }
+    if !(out.columns.any() { c => c.id == column }) { return out }
+    for c in 0..out.columns.len() {
+        let left: Vec<whiteboard.canvas.KanbanCard> = [y.clone() for y in out.columns[c].cards if y.id != card]
+        if out.columns[c].id == column {
+            let n = std.num.min(index, left.len())
+            let all: Vec<whiteboard.canvas.KanbanCard> = []
+            for m in 0..left.len() { if m == n { all.push(x.clone()) }; all.push(left[m].clone()) }
+            if n == left.len() { all.push(x.clone()) }
+            left = move all
+        }
+        out.columns[c].cards = move left
+    }
+    out
+}
+
+/// A node and all under it.
+pub fn under(m: whiteboard.canvas.Mindmap, id: str) -> Vec<str> {
+    let out: Vec<str> = [id.clone()]
+    for _ in 0..m.nodes.len() { let was = out.len(); for n in m.nodes { if n.parent != "" && out.contains(n.parent) && !out.contains(n.id) { out.push(n.id.clone()) } }; if out.len() == was { break } }
+    out
+}

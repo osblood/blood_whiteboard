@@ -1,0 +1,160 @@
+/// A step of work and the way back. What is done here is first done to the copies in the window, then asked
+/// of the service as one step; the opposite step is made from what was there before.
+namespace whiteboard_app
+
+pub fn same_place(a: whiteboard.canvas.Place, b: whiteboard.canvas.Place) -> bool { a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.rotation == b.rotation }
+
+pub fn same_look(a: whiteboard.canvas.Look, b: whiteboard.canvas.Look) -> bool {
+    a.fill == b.fill && a.stroke == b.stroke && a.stroke_width == b.stroke_width && a.dash == b.dash && a.opacity == b.opacity && a.text_color == b.text_color && a.font == b.font
+        && a.font_size == b.font_size && a.bold == b.bold && a.italic == b.italic && a.align == b.align && a.valign == b.valign
+}
+
+priv fn same_end(a: whiteboard.canvas.ConnectorEnd, b: whiteboard.canvas.ConnectorEnd) -> bool { a.item_sid == b.item_sid && a.side == b.side && a.x == b.x && a.y == b.y && a.cap == b.cap }
+
+/// The contents have no equality of their own; as text they do.
+priv fn same_content(a: whiteboard.canvas.Item, b: whiteboard.canvas.Item) -> bool {
+    bare(a) == bare(b)
+}
+
+priv fn bare(x: whiteboard.canvas.Item) -> str {
+    std.json.encode(whiteboard.canvas.ItemEdit { sid: "", drawing: x.drawing.clone(), frame: x.frame.clone(), kanban: x.kanban.clone(), mindmap: x.mindmap.clone(), calendar: x.calendar.clone() })
+}
+
+/// What to ask so that `was` becomes `now`. Nothing when they are the same.
+pub fn item_edit(was: whiteboard.canvas.Item, now: whiteboard.canvas.Item) -> Option<whiteboard.canvas.ItemEdit> {
+    let e = whiteboard.canvas.ItemEdit { sid: sid_of(now.sid) }
+    let any = false
+    if !same_place(was.place, now.place) { e.place = .Some(now.place.clone()); any = true }
+    if was.z != now.z { e.z = .Some(now.z); any = true }
+    if !same_look(was.look, now.look) { e.look = .Some(now.look.clone()); any = true }
+    if was.text != now.text { e.text = .Some(now.text.clone()); any = true }
+    if was.link != now.link { e.link = .Some(now.link.clone()); any = true }
+    if was.frame_sid != now.frame_sid { e.frame_sid = .Some(now.frame_sid.clone()); any = true }
+    if was.group != now.group { e.group = .Some(now.group.clone()); any = true }
+    if was.locked != now.locked { e.locked = .Some(now.locked); any = true }
+    if was.hidden != now.hidden { e.hidden = .Some(now.hidden); any = true }
+    if was.shape != now.shape { e.shape = .Some(now.shape); any = true }
+    if was.image != now.image { e.image = .Some(now.image.clone()); any = true }
+    if !same_content(was, now) { e.drawing = now.drawing.clone(); e.frame = now.frame.clone(); e.kanban = now.kanban.clone(); e.mindmap = now.mindmap.clone(); e.calendar = now.calendar.clone(); any = true }
+    if any { .Some(e) } else { .None }
+}
+
+pub fn line_edit(was: whiteboard.canvas.Connector, now: whiteboard.canvas.Connector) -> Option<whiteboard.canvas.ConnectorEdit> {
+    let e = whiteboard.canvas.ConnectorEdit { sid: sid_of(now.sid) }
+    let any = false
+    if !same_end(was.r#from, now.r#from) { e.r#from = .Some(now.r#from.clone()); any = true }
+    if !same_end(was.to, now.to) { e.to = .Some(now.to.clone()); any = true }
+    if was.route != now.route { e.route = .Some(now.route); any = true }
+    if was.label != now.label { e.label = .Some(now.label.clone()); any = true }
+    if was.stroke != now.stroke { e.stroke = .Some(now.stroke.clone()); any = true }
+    if was.stroke_width != now.stroke_width { e.stroke_width = .Some(now.stroke_width); any = true }
+    if was.dash != now.dash { e.dash = .Some(now.dash); any = true }
+    if was.z != now.z { e.z = .Some(now.z); any = true }
+    if any { .Some(e) } else { .None }
+}
+
+/// The step that takes `c` back. `items` and `lines` are as they were before it, `did` is what the service said.
+pub fn opposite(c: whiteboard.canvas.Change, items: Vec<whiteboard.canvas.Item>, lines: Vec<whiteboard.canvas.Connector>, did: whiteboard.canvas.Changed) -> whiteboard.canvas.Change {
+    let out = whiteboard.canvas.Change { board_sid: c.board_sid.clone(), client: c.client.clone() }
+    out.restore_items = did.removed_items.clone()
+    out.restore_connectors = did.removed_connectors.clone()
+    out.remove_items = c.restore_items.clone()
+    out.remove_connectors = c.restore_connectors.clone()
+    for i in 0..std.num.min(c.add_items.len(), did.items.len()) { out.remove_items.push(sid_of(did.items[i].sid)) }
+    for i in 0..std.num.min(c.add_connectors.len(), did.connectors.len()) { out.remove_connectors.push(sid_of(did.connectors[i].sid)) }
+    for e in c.edit_items {
+        for i in items {
+            if i.sid != .Some(e.sid.clone()) { continue }
+            let b = whiteboard.canvas.ItemEdit { sid: e.sid.clone() }
+            if e.place is .Some(_) { b.place = .Some(i.place.clone()) }
+            if e.z is .Some(_) { b.z = .Some(i.z) }
+            if e.look is .Some(_) { b.look = .Some(i.look.clone()) }
+            if e.text is .Some(_) { b.text = .Some(i.text.clone()) }
+            if e.link is .Some(_) { b.link = .Some(i.link.clone()) }
+            if e.frame_sid is .Some(_) { b.frame_sid = .Some(i.frame_sid.clone()) }
+            if e.group is .Some(_) { b.group = .Some(i.group.clone()) }
+            if e.locked is .Some(_) { b.locked = .Some(i.locked) }
+            if e.hidden is .Some(_) { b.hidden = .Some(i.hidden) }
+            if e.shape is .Some(_) { b.shape = .Some(i.shape) }
+            if e.image is .Some(_) { b.image = .Some(i.image.clone()) }
+            if e.drawing is .Some(_) { b.drawing = i.drawing.clone() }
+            if e.frame is .Some(_) { b.frame = i.frame.clone() }
+            if e.kanban is .Some(_) { b.kanban = i.kanban.clone() }
+            if e.mindmap is .Some(_) { b.mindmap = i.mindmap.clone() }
+            if e.calendar is .Some(_) { b.calendar = i.calendar.clone() }
+            out.edit_items.push(move b)
+        }
+    }
+    // A frame that goes leaves what was in it; when it comes back they belong to it again.
+    for i in items { if i.frame_sid != "" && did.removed_items.contains(i.frame_sid) && !did.removed_items.contains(sid_of(i.sid)) && !(out.edit_items.any() { e => e.sid == sid_of(i.sid) }) { out.edit_items.push(whiteboard.canvas.ItemEdit { sid: sid_of(i.sid), frame_sid: .Some(i.frame_sid.clone()) }) } }
+    for e in c.edit_connectors {
+        for l in lines {
+            if l.sid != .Some(e.sid.clone()) { continue }
+            let b = whiteboard.canvas.ConnectorEdit { sid: e.sid.clone() }
+            if e.r#from is .Some(_) { b.r#from = .Some(l.r#from.clone()) }
+            if e.to is .Some(_) { b.to = .Some(l.to.clone()) }
+            if e.route is .Some(_) { b.route = .Some(l.route) }
+            if e.label is .Some(_) { b.label = .Some(l.label.clone()) }
+            if e.stroke is .Some(_) { b.stroke = .Some(l.stroke.clone()) }
+            if e.stroke_width is .Some(_) { b.stroke_width = .Some(l.stroke_width) }
+            if e.dash is .Some(_) { b.dash = .Some(l.dash) }
+            if e.z is .Some(_) { b.z = .Some(l.z) }
+            out.edit_connectors.push(move b)
+        }
+    }
+    out
+}
+
+pub fn is_nothing(c: whiteboard.canvas.Change) -> bool {
+    c.restore_items.len() + c.restore_connectors.len() + c.add_items.len() + c.add_connectors.len() + c.edit_items.len() + c.edit_connectors.len() + c.remove_items.len() + c.remove_connectors.len() == 0
+}
+
+/// Puts what the service said in the copies. A row with `removed_at` goes away.
+pub fn take_in(mut items: Vec<whiteboard.canvas.Item>, mut lines: Vec<whiteboard.canvas.Connector>, new_items: Vec<whiteboard.canvas.Item>, new_lines: Vec<whiteboard.canvas.Connector>) {
+    for n in new_items {
+        let at_ = items.find_index() { i => i.sid == n.sid }
+        if n.removed_at is .Some(_) { items.retain { i => i.sid != n.sid } }
+        else if at_ is .Some(k) { items[k] = n.clone() } else { items.push(n.clone()) }
+    }
+    for n in new_lines {
+        let at_ = lines.find_index() { i => i.sid == n.sid }
+        if n.removed_at is .Some(_) { lines.retain { i => i.sid != n.sid } }
+        else if at_ is .Some(k) { lines[k] = n.clone() } else { lines.push(n.clone()) }
+    }
+    items.sort_by() { a, b => let (fa, fb) = (a.kind == .Frame, b.kind == .Frame); if fa != fb { if fa { .Less } else { .Greater } } else if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { std.text.cmp(sid_of(a.sid), sid_of(b.sid)) } }
+}
+
+/// Copies of items and the lines between them, at another place, as new ones.
+pub fn copies(items: Vec<whiteboard.canvas.Item>, lines: Vec<whiteboard.canvas.Connector>, dx: f64, dy: f64, z: f64, mark: str) -> (Vec<whiteboard.canvas.Item>, Vec<whiteboard.canvas.Connector>) {
+    let place: Map<str, u64> = Map.new()
+    for i in 0..items.len() { place.insert(sid_of(items[i].sid), i) }
+    let out: Vec<whiteboard.canvas.Item> = []
+    for i in 0..items.len() {
+        let x = items[i].clone()
+        x.place.x += dx
+        x.place.y += dy
+        x.z = z + i.to_f64()
+        x.sid = .None
+        x.created_at = .None
+        x.updated_at = .None
+        x.frame_sid = if place.get_cloned(items[i].frame_sid) is .Some(n) { "new:$n" } else { "" }
+        // A copy of a group is a group of its own.
+        if x.group != "" { x.group = "${x.group}$mark" }
+        out.push(move x)
+    }
+    let more: Vec<whiteboard.canvas.Connector> = []
+    for l in lines {
+        let (a, b) = (place.get_cloned(l.r#from.item_sid), place.get_cloned(l.to.item_sid))
+        let loose = l.r#from.item_sid == "" || l.to.item_sid == ""
+        if !loose && (a is .None || b is .None) { continue }
+        let x = l.clone()
+        x.sid = .None
+        x.created_at = .None
+        x.updated_at = .None
+        x.r#from.item_sid = if a is .Some(n) { "new:$n" } else { "" }
+        x.to.item_sid = if b is .Some(n) { "new:$n" } else { "" }
+        x.r#from.x += dx; x.r#from.y += dy; x.to.x += dx; x.to.y += dy
+        more.push(move x)
+    }
+    (out, more)
+}

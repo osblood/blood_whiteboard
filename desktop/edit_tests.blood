@@ -1,0 +1,97 @@
+/// Steps with their way back, and what is inside kanbans, mindmaps and calendars.
+namespace whiteboard_app
+
+priv fn note(sid: str, text: str) -> whiteboard.canvas.Item { whiteboard.canvas.Item { board_sid: "b", kind: .Sticky, sid: .Some(sid.clone()), text: text.clone(), place: whiteboard.canvas.Place { width: 100.0, height: 100.0 }, look: whiteboard.canvas.Look {} } }
+priv fn card(id: str) -> whiteboard.canvas.KanbanCard { whiteboard.canvas.KanbanCard { id: id.clone(), title: id.clone() } }
+priv fn work_board() -> whiteboard.canvas.Kanban { whiteboard.canvas.Kanban { columns: [whiteboard.canvas.KanbanColumn { id: "a", cards: [card("1"), card("2"), card("3")] }, whiteboard.canvas.KanbanColumn { id: "b", cards: [card("4")] }] } }
+priv fn order(k: whiteboard.canvas.Kanban) -> str { std.text.join([std.text.join([c.id.clone() for c in x.cards], "") for x in k.columns], "|") }
+
+test "an edit asks only for what changed, and nothing when nothing did" {
+    let a = note("1", "one")
+    let b = a.clone()
+    assert item_edit(a, b) is .None
+    b.text = "two"
+    b.place.x = 9.0
+    let .Some(e) = item_edit(a, b) else { assert false; return }
+    assert e.text == .Some("two") && e.place is .Some(_) && e.look is .None && e.z is .None && e.kanban is .None
+    let k = a.clone()
+    k.kanban = .Some(work_board())
+    let m = k.clone()
+    m.kanban = .Some(card_moved(work_board(), "1", "b", 0))
+    let .Some(f) = item_edit(k, m) else { assert false; return }
+    assert f.kanban is .Some(_) && f.text is .None
+}
+
+test "the opposite of a step takes all of it back" {
+    let items: Vec<whiteboard.canvas.Item> = [note("1", "one"), note("2", "in the frame")]
+    items[1].frame_sid = "9"
+    let c = whiteboard.canvas.Change { board_sid: "b", add_items: [note("", "new")], edit_items: [whiteboard.canvas.ItemEdit { sid: "1", text: .Some("changed") }], remove_items: ["9"] }
+    let did = whiteboard.canvas.Changed { items: [note("7", "new"), note("1", "changed")], removed_items: ["9"], removed_connectors: ["5"] }
+    let o = opposite(c, items, [], did)
+    assert std.text.join(o.remove_items, " ") == "7" && std.text.join(o.restore_items, " ") == "9" && std.text.join(o.restore_connectors, " ") == "5"
+    assert o.edit_items.len() == 2 && o.edit_items[0].text == .Some("one") && o.edit_items[0].place is .None
+    // What was in the frame belongs to it again.
+    assert o.edit_items[1].sid == "2" && o.edit_items[1].frame_sid == .Some("9")
+    assert is_nothing(opposite(whiteboard.canvas.Change { board_sid: "b" }, items, [], whiteboard.canvas.Changed {}))
+}
+
+priv fn end(s: str) -> whiteboard.canvas.ConnectorEnd { whiteboard.canvas.ConnectorEnd { item_sid: s.clone() } }
+priv fn n(id: str, parent: str) -> whiteboard.canvas.MindmapNode { whiteboard.canvas.MindmapNode { id: id.clone(), parent: parent.clone() } }
+
+test "copies hang together as the first ones did" {
+    let (a, b, c) = (note("1", "a"), note("2", "b"), note("3", "c"))
+    a.kind = .Frame
+    b.frame_sid = "1"
+    c.frame_sid = "elsewhere"
+    let lines: Vec<whiteboard.canvas.Connector> = [whiteboard.canvas.Connector { board_sid: "b", r#from: end("1"), to: end("3") }, whiteboard.canvas.Connector { board_sid: "b", r#from: end("1"), to: end("elsewhere") }]
+    let (items, more) = copies([a, b, c], lines, 10.0, 20.0, 5.0, "x")
+    assert items.len() == 3 && items[1].frame_sid == "new:0" && items[2].frame_sid == "" && items[0].place.x == 10.0 && items[2].z == 7.0 && items[0].sid is .None
+    assert more.len() == 1 && more[0].r#from.item_sid == "new:0" && more[0].to.item_sid == "new:2"
+}
+
+test "a card goes before the one that is there" {
+    let k = work_board()
+    assert order(card_moved(k, "1", "b", 0)) == "23|14"
+    assert order(card_moved(k, "1", "b", 9)) == "23|41"
+    assert order(card_moved(k, "3", "a", 0)) == "312|4"
+    assert order(card_moved(k, "1", "a", 1)) == "213|4"
+    assert order(card_moved(k, "1", "gone", 0)) == "123|4" && order(card_moved(k, "gone", "a", 0)) == "123|4"
+}
+
+priv fn tree() -> whiteboard.canvas.Mindmap {
+    whiteboard.canvas.Mindmap { nodes: [n("r", ""), n("a", "r"), n("b", "r"), n("a1", "a"), n("a2", "a"), n("a3", "a")] }
+}
+
+test "no two nodes of a mindmap lie on each other, and a fold hides what is under it" {
+    let m = tree()
+    for way in [whiteboard.canvas.MindmapDirection.Right, .Down] {
+        m.direction = way
+        let (all, w, h) = mind_layout(m)
+        assert all.len() == 6
+        for i in 0..all.len() { let (_, x) = all[i]; assert x.x >= 0.0 && x.y >= 0.0 && x.right() <= w && x.bottom() <= h; for k in i + 1..all.len() { let (_, y) = all[k]; assert !x.meets(y) } }
+    }
+    m.nodes[1].collapsed = true
+    let (few, _, _) = mind_layout(m)
+    assert few.len() == 3
+    assert under(m, "a").len() == 4 && under(m, "b").len() == 1 && under(m, "r").len() == 6
+}
+
+test "days" {
+    assert day_number(1970, 1, 1) == 0 && day_text(day_number(2024, 2, 29)) == "2024-02-29" && weekday(day_number(2026, 12, 29)) == 1
+    for d in [-1000i64, 0, 11016, 20816, 47541] { let (y, m, x) = date_of(d); assert day_number(y, m, x) == d }
+    assert day_of("2026-13-01") is .None && day_of("soon") is .None
+    let c = whiteboard.canvas.Calendar { date: "2026-12-15" }
+    assert calendar_step(c, 1, 0) == "2027-01-01" && calendar_step(c, -12, 0) == "2025-12-01"
+    let (first, weeks) = calendar_from(c, 0)
+    assert day_text(first) == "2026-11-30" && weeks == 6
+}
+
+test "the smallest part under the pointer is the one that is meant" {
+    let i = note("1", "")
+    i.place = whiteboard.canvas.Place { x: 0.0, y: 0.0, width: 420.0, height: 400.0 }
+    i.kanban = .Some(work_board())
+    let .Some(p) = part_at(i, Spot { x: 60.0, y: 100.0 }, 0) else { assert false; return }
+    assert p.kind == .Card && p.id == "1" && p.up == "a"
+    let .Some(q) = part_at(i, Spot { x: 60.0, y: 380.0 }, 0) else { assert false; return }
+    assert q.kind == .Column && q.id == "a"
+}

@@ -1,0 +1,21 @@
+/// The whiteboard as an app: a window over the service `blood_whiteboard`, made with BloodHeroUI.
+Package {
+    name: "whiteboard_app"
+    entry: "whiteboard_app.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    test_deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "hero.core", source: .Git { url: "https://github.com/Porabuild/BloodHeroUI.git", tag: "v0.2.0", path: "packages/core" } }
+        Dep { name: "hero.theme", source: .Git { url: "https://github.com/Porabuild/BloodHeroUI.git", tag: "v0.2.0", path: "packages/theme" } }
+        Dep { name: "hero", source: .Git { url: "https://github.com/Porabuild/BloodHeroUI.git", tag: "v0.2.0", path: "packages/components" } }
+        Dep { name: "rpcbin" }
+        Dep { name: "command_line" }
+        Dep { name: "ui_debug" }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "whiteboard", caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

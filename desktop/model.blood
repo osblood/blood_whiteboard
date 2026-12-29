@@ -1,0 +1,253 @@
+/// What the window shows and what can happen in it. Every row in here is a copy of one in the service.
+namespace whiteboard_app
+
+@derive(Copy, Eq) pub enum Page { Home, Board }
+@derive(Copy, Eq) pub enum Shelf { Recent, Starred, Templates, Trash }
+@derive(Copy, Eq) pub enum Tool { Select, Hand, Sticky, Text, Shape, Line, Pen, Marker, Eraser, Frame, Comment, Emoji, Mindmap, Kanban, Calendar, Document }
+@derive(Copy, Eq) pub enum Panel { None, Comments, Versions, Share, Help }
+/// The small windows of the toolbars.
+@derive(Copy, Eq) pub enum Pop { None, Shapes, Emoji, Fill, Edge, Ink, More, Timer, Vote, Color }
+
+@derive(Copy, Eq) pub enum Act {
+    Undo, Redo, Copy, Cut, Paste, Duplicate, Delete, SelectAll, Front, Back, Group, Ungroup, Lock,
+    Left, Center, Right, Top, Middle, Bottom, SpreadX, SpreadY,
+    Larger, Smaller, Bold, WordsLeft, WordsCenter, WordsRight, Dash, Thicker, Thinner, Fainter,
+    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, Slide, Direction, View, Export, Star, Minimap, Grid,
+}
+
+/// What a text that is typed belongs to.
+@derive(Copy, Eq) pub enum Field { Text, Name, Title, Column, Card, Node, Event, Label }
+
+pub enum Msg {
+    Reload
+    Tick { turn: u64 }
+    Shade
+    Dismiss { key: str }
+    // Home
+    Shelve { shelf: Shelf }
+    Space { sid: str }
+    Search { text: str }
+    Make { template: u64 }
+    Open { sid: str }
+    Star { sid: str }
+    CopyBoard { sid: str }
+    Trash { sid: str }
+    Restore { sid: str }
+    AskPurge { sid: str }
+    Purge
+    KeepIt
+    Leave
+    // The board
+    Point { event: ui.InputEvent }
+    Pick { tool: Tool }
+    PickShape { shape: whiteboard.canvas.ShapeKind }
+    PickEmoji { text: str }
+    Do { act: Act }
+    Paint { pop: Pop, color: str }
+    Pop { pop: Pop }
+    Write { change: ui.FieldChange }
+    WriteLine { text: str }
+    Written
+    Unwritten
+    Rename
+    // Together
+    Show { panel: Panel }
+    Say { text: str }
+    Said
+    Settle { sid: str, done: bool }
+    Unsay { sid: str }
+    GoTo { x: f64, y: f64 }
+    VoteStart
+    VoteStop
+    Timer { seconds: u32 }
+    TimerStop
+    SaveVersion
+    BringBack { sid: str }
+    LinkMake { role: whiteboard.share.Role }
+    LinkDrop { sid: str }
+    Present
+    Slide { by: i64 }
+}
+
+/// What the hand is doing between a press and its release.
+pub enum Grip {
+    None
+    Pan { x: f32, y: f32, cam: Camera }
+    Move { at: Spot, moved: bool }
+    Size { n: u64, at: Spot, was: Area }
+    Turn { about: Spot }
+    Around { a: Spot, b: Spot, add: bool }
+    Draw { points: Vec<Spot> }
+    Erase { gone: Vec<str> }
+    Make { a: Spot, b: Spot }
+    Line { start: whiteboard.canvas.ConnectorEnd, to: Spot }
+    End { sid: str, first: bool, to: Spot }
+    Card { item: str, card: str, at: Spot, moved: bool }
+}
+
+/// A text that is being typed. `area` is for more lines, `line` for one.
+pub struct Writing { pub sid: str, pub field: Field, pub part: str = "", pub area: hero.TextAreaState, pub line: str = "", pub at: Area }
+
+pub struct State {
+    pub theme: hero.theme.Theme
+    /// The service that is asked, and the session in which.
+    pub service: str
+    pub socket: str = ""
+    pub router: rpcbin.Peer = rpcbin.Peer { service: "", path: "", session: [] }
+    pub session: Vec<u8> = []
+    /// Why the service cannot be used. Empty: it can.
+    pub offline: str = ""
+    /// This window, for the others.
+    pub client: str
+    pub now: i64 = 0
+    pub me: Option<whiteboard.users.User> = .None
+    pub page: Page = .Home
+    pub notices: Vec<hero.Toast> = []
+    pub notice: u64 = 0
+    // Home
+    pub shelf: Shelf = .Recent
+    pub space: str = ""
+    pub search: str = ""
+    pub spaces: Vec<whiteboard.board.Workspace> = []
+    pub boards: Vec<whiteboard.board.Board> = []
+    pub trash: Vec<whiteboard.board.Board> = []
+    /// What stands on a board, for its small picture, and the revision it is of.
+    pub small: Map<str, (u64, Vec<whiteboard.canvas.Item>)> = Map.new()
+    pub purging: str = ""
+    // The board that is open
+    pub board: Option<whiteboard.board.Board> = .None
+    pub items: Vec<whiteboard.canvas.Item> = []
+    pub lines: Vec<whiteboard.canvas.Connector> = []
+    pub revision: u64 = 0
+    pub cam: Camera = Camera {}
+    /// All of it is shown until the size of the window is known.
+    pub fit: bool = true
+    pub room: ui.Size = ui.Size { w: 1280.0, h: 820.0 }
+    pub tool: Tool = .Select
+    pub shape: whiteboard.canvas.ShapeKind = .Rectangle
+    pub emoji: str = "👍"
+    pub paper: str = "#fff3a3"
+    pub pen: str = "#1f2937"
+    pub grip: Grip = .None
+    pub space_down: bool = false
+    pub sel: Vec<str> = []
+    pub sel_lines: Vec<str> = []
+    /// The node of a mindmap, or the card of a kanban, that is selected in the one item that is.
+    pub part: str = ""
+    /// What is being changed, as it was.
+    pub before: Vec<whiteboard.canvas.Item> = []
+    pub before_lines: Vec<whiteboard.canvas.Connector> = []
+    pub snap: Snap = Snap {}
+    pub writing: Option<Writing> = .None
+    pub undo: Vec<whiteboard.canvas.Change> = []
+    pub redo: Vec<whiteboard.canvas.Change> = []
+    pub clip: Vec<whiteboard.canvas.Item> = []
+    pub clip_lines: Vec<whiteboard.canvas.Connector> = []
+    pub pasted: u64 = 0
+    pub pop: Pop = .None
+    pub menu: Option<(f32, f32)> = .None
+    pub minimap: bool = true
+    pub pointer: Spot = Spot { x: 0.0, y: 0.0 }
+    // Together
+    pub panel: Panel = .None
+    pub talk: whiteboard.talk.Talk = whiteboard.talk.Talk {}
+    pub people: Vec<whiteboard.users.User> = []
+    pub there: Vec<whiteboard.session.Presence> = []
+    pub timer: whiteboard.session.Timer = whiteboard.session.Timer {}
+    pub versions: Vec<whiteboard.session.VersionInfo> = []
+    pub links: Vec<whiteboard.share.LinkInfo> = []
+    pub say: str = ""
+    pub say_at: Option<(str, Spot)> = .None
+    /// The slide that is shown, from 0; `none` when it is no presentation.
+    pub slide: Option<u64> = .None
+    pub turn: u64 = 0
+    pub ticks: u64 = 0
+}
+
+pub fn State.new(service: str, client: str, dark: bool) -> State { State { theme: hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .Default), service: service.clone(), client: client.clone() } }
+
+pub fn State.camera(s: State, room: ui.Size) -> Camera {
+    if !s.fit { return s.cam }
+    let .Some(a) = s.all_area() else { return Camera { x: 0.0 - room.w.to_f64() / 2.0, y: 0.0 - room.h.to_f64() / 2.0, zoom: 1.0 } }
+    fitted(a, room, 90.0, 1.0)
+}
+
+pub fn State.all_area(s: State) -> Option<Area> {
+    let out: Option<Area> = .None
+    for i in s.items { if !i.hidden { let b = bounds(i.place); out = .Some(if out is .Some(a) { a.with(b) } else { b }) } }
+    out
+}
+
+pub fn State.selected_area(s: State) -> Option<Area> {
+    let out: Option<Area> = .None
+    for i in s.items { if s.sel.contains(sid_of(i.sid)) { let b = if s.sel.len() == 1 { area_of(i.place) } else { bounds(i.place) }; out = .Some(if out is .Some(a) { a.with(b) } else { b }) } }
+    out
+}
+
+pub fn State.item_at(s: State, sid: str) -> Option<u64> { s.items.find_index() { i => sid_of(i.sid) == sid } }
+pub fn State.line_at(s: State, sid: str) -> Option<u64> { s.lines.find_index() { l => sid_of(l.sid) == sid } }
+
+/// The one item that is selected, when it is one.
+pub fn State.one(s: State) -> Option<u64> { if s.sel.len() == 1 && s.sel_lines.len() == 0 { s.item_at(s.sel[0]) } else { .None } }
+
+pub fn State.today(s: State) -> i64 { s.now / 86400 }
+
+pub fn State.top(s: State) -> f64 { let z = 0.0; for i in s.items { z = std.f64.max(z, i.z) }; z + 1.0 }
+pub fn State.under_all(s: State) -> f64 { let z = 0.0; for i in s.items { z = std.f64.min(z, i.z) }; z - 1.0 }
+
+/// The item under a point: the one in front.
+pub fn State.hit(s: State, p: Spot) -> Option<u64> {
+    let near = 6.0 / s.cam.zoom
+    let n = s.items.len()
+    while n > 0 { n -= 1; if !s.items[n].hidden && hits(s.items[n], p, near) { return .Some(n) } }
+    .None
+}
+
+/// An end of a connector on the board, and the side it leaves from.
+pub fn State.end_spot(s: State, e: whiteboard.canvas.ConnectorEnd, other: whiteboard.canvas.ConnectorEnd) -> (Spot, whiteboard.canvas.Side) {
+    let .Some(k) = s.item_at(e.item_sid) else { return (Spot { x: e.x, y: e.y }, .Auto) }
+    let p: view whiteboard.canvas.Place = s.items[k].place
+    let to = if s.item_at(other.item_sid) is .Some(n) { area_of(s.items[n].place).middle() } else { Spot { x: other.x, y: other.y } }
+    let side = if e.side == .Auto { side_to(bounds(p), to) } else { e.side }
+    (side_spot(p, side), side)
+}
+
+pub fn State.line_route(s: State, l: whiteboard.canvas.Connector) -> Vec<Spot> { route(s.end_spot(l.r#from, l.to), s.end_spot(l.to, l.r#from), l.route) }
+
+pub fn State.hit_line(s: State, p: Spot) -> Option<u64> {
+    let near = 7.0 / s.cam.zoom
+    for n in 0..s.lines.len() {
+        let l = s.line_route(s.lines[n])
+        for i in 1..l.len() { if away(p, l[i - 1], l[i]) <= near + s.lines[n].stroke_width / 2.0 { return .Some(n) } }
+    }
+    .None
+}
+
+/// The frames that are slides, in their order: those with a number first, the others as one reads.
+pub fn State.slides(s: State) -> Vec<u64> {
+    let all: Vec<u64> = [n for n in 0..s.items.len() if s.items[n].kind == .Frame && !s.items[n].hidden]
+    all.sort_by() { a, b =>
+        let (x, y) = (slide_of(s.items[a]), slide_of(s.items[b]))
+        if x != y { return if x < y { .Less } else { .Greater } }
+        let (p, q) = (s.items[a].place.y + s.items[a].place.x / 4.0, s.items[b].place.y + s.items[b].place.x / 4.0)
+        if p < q { .Less } else if p > q { .Greater } else { .Equal }
+    }
+    all
+}
+
+pub fn slide_of(i: whiteboard.canvas.Item) -> u32 { if i.frame is .Some(f) && f.slide > 0 { f.slide } else { 1000000 } }
+
+pub fn State.starred(s: State, b: whiteboard.board.Board) -> bool { if s.me is .Some(m) { b.starred_by.contains(sid_of(m.sid)) } else { false } }
+
+pub fn State.name_of(s: State, user: str) -> str { for p in s.people { if sid_of(p.sid) == user { return p.name.clone() } }; "Someone" }
+
+pub fn State.open_vote(s: State) -> Option<whiteboard.talk.Vote> { for v in s.talk.votes { if v.state == .Open { return .Some(v.clone()) } }; .None }
+
+/// The field that is typed in gets the keys, and else the board.
+pub fn board_id() -> ui.Id { ui.key("root").child("board").child("canvas") }
+pub fn area_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("area").child("edit") }
+pub fn line_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("line").child("edit") }
+
+pub const PAPERS: [str; 10] = ["#fff3a3", "#ffd6a5", "#ffb3ba", "#f9c6e0", "#d9c8ff", "#bcd9ff", "#b5ead7", "#d8f5a2", "#ffffff", "#e5e7eb"]
+pub const INKS: [str; 10] = ["#1f2937", "#6b7280", "#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"]
+pub const EMOJIS: [str; 18] = ["👍", "👎", "❤️", "🎉", "🔥", "⭐", "✅", "❌", "❓", "💡", "🚀", "👀", "😀", "😮", "😢", "🙏", "💰", "🐛"]

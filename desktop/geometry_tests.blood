@@ -1,0 +1,77 @@
+/// Places and shapes, without a window.
+namespace whiteboard_app
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.001 }
+
+test "zooming keeps the point under the pointer where it is" {
+    let c = Camera { x: 120.0, y: -40.0, zoom: 0.8 }
+    let was = c.to_board(300.0, 200.0)
+    let d = c.zoomed(2.5, 300.0, 200.0)
+    let now = d.to_board(300.0, 200.0)
+    assert near(was.x, now.x) && near(was.y, now.y) && near(d.zoom, 2.5)
+    assert near(c.zoomed(900.0, 0.0, 0.0).zoom, ZOOM_MAX) && near(c.zoomed(0.0, 0.0, 0.0).zoom, ZOOM_MIN)
+}
+
+test "all of an area is in sight after a fit" {
+    let a = Area { x: -500.0, y: 90.0, w: 4000.0, h: 300.0 }
+    let view_ = ui.Size { w: 1000.0, h: 700.0 }
+    assert fitted(a, view_, 60.0, 1.0).sees(view_).holds(a)
+    assert near(fitted(Area { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }, view_, 60.0, 1.0).zoom, 1.0)
+}
+
+test "a handle that is pulled leaves the other side alone, and never turns the box over" {
+    let a = Area { x: 10.0, y: 20.0, w: 100.0, h: 50.0 }
+    let b = pulled(a, 0, 30.0, 10.0, false, 8.0)
+    assert near(b.right(), a.right()) && near(b.bottom(), a.bottom()) && near(b.w, 70.0)
+    let c = pulled(a, 0, 900.0, 900.0, false, 8.0)
+    assert near(c.w, 8.0) && near(c.h, 8.0) && near(c.right(), a.right())
+    let d = pulled(a, 4, 100.0, 0.0, true, 8.0)
+    assert near(d.w / d.h, 2.0) && near(d.x, a.x) && near(d.y, a.y)
+    assert near(pulled(a, 3, 5.0, 99.0, true, 8.0).h, 50.0)
+}
+
+test "every shape can be filled from its hub" {
+    // Each corner is seen from the hub: the way to it stays in the shape.
+    for k in [whiteboard.canvas.ShapeKind.Rectangle, .Ellipse, .Triangle, .Diamond, .Parallelogram, .Pentagon, .Hexagon, .Star, .Cylinder, .Cloud, .Callout, .Arrow, .Cross] {
+        let ring_ = outline(k)
+        let h = hub(k)
+        for q in ring_ { for i in 1..10u64 { let t = i.to_f64() / 10.0; assert inside(ring_, Spot { x: h.x + (q.x - h.x) * t * 0.99, y: h.y + (q.y - h.y) * t * 0.99 }) } }
+    }
+}
+
+test "what is under the pointer" {
+    let i = whiteboard.canvas.Item { board_sid: "", kind: .Shape, shape: .Diamond, place: whiteboard.canvas.Place { width: 100.0, height: 100.0 }, look: whiteboard.canvas.Look {} }
+    assert hits(i, Spot { x: 50.0, y: 50.0 }, 4.0) && !hits(i, Spot { x: 5.0, y: 5.0 }, 4.0)
+    i.kind = .Frame
+    assert !hits(i, Spot { x: 50.0, y: 50.0 }, 4.0) && hits(i, Spot { x: 1.0, y: 50.0 }, 4.0)
+    i.kind = .Drawing
+    i.drawing = .Some(whiteboard.canvas.Drawing { strokes: [whiteboard.canvas.Stroke { points: [0.0, 0.0, 100.0, 100.0] }] })
+    assert hits(i, Spot { x: 52.0, y: 50.0 }, 4.0) && !hits(i, Spot { x: 90.0, y: 10.0 }, 4.0)
+    i.kind = .Sticky
+    i.place.rotation = 45.0
+    assert !hits(i, Spot { x: 2.0, y: 2.0 }, 1.0) && hits(i, Spot { x: 50.0, y: -15.0 }, 1.0)
+}
+
+test "a connector begins and ends where it should, whatever its way" {
+    let (a, b) = (Spot { x: 0.0, y: 0.0 }, Spot { x: 300.0, y: 200.0 })
+    for how in [whiteboard.canvas.LineRoute.Straight, .Curved, .Elbow] { for s in [whiteboard.canvas.Side.Auto, .Top, .Right, .Bottom, .Left] { for r in [whiteboard.canvas.Side.Auto, .Top, .Left] {
+        let l = route((a, s), (b, r), how)
+        assert l[0] == a && l[l.len() - 1] == b
+        // Only an elbow has corners, and each piece of it is level or upright.
+        if how == .Elbow && s != .Auto && r != .Auto { for i in 1..l.len() { assert near(l[i].x, l[i - 1].x) || near(l[i].y, l[i - 1].y) } }
+    } } }
+    let m = halfway([a, Spot { x: 100.0, y: 0.0 }, Spot { x: 100.0, y: 300.0 }])
+    assert near(m.x, 100.0) && near(m.y, 100.0)
+}
+
+test "edges snap to those of others, and only when near" {
+    let s = snap(Area { x: 103.0, y: 500.0, w: 50.0, h: 50.0 }, [Area { x: 100.0, y: 0.0, w: 80.0, h: 80.0 }], 6.0)
+    assert near(s.dx, -3.0) && s.at_x is .Some(_) && s.at_y is .None && near(s.dy, 0.0)
+}
+
+test "a drawn line keeps its corners and loses the rest" {
+    let l = [Spot { x: i.to_f64(), y: 0.0 } for i in 0..50u64]
+    for i in 1..50u64 { l.push(Spot { x: 49.0, y: i.to_f64() }) }
+    let t = thinned(l, 0.5)
+    assert t.len() == 3 && t[1] == Spot { x: 49.0, y: 0.0 }
+}

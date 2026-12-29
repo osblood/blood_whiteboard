@@ -1,0 +1,289 @@
+/// Where things are: the camera, the shapes, the lines between them, and what is under the pointer.
+/// Lengths with `f64` are on the board, those with `f32` in the window.
+namespace whiteboard_app
+
+pub const ZOOM_MIN: f64 = 0.05
+pub const ZOOM_MAX: f64 = 8.0
+
+/// What of the board the window shows: the board point at its top left, and how large.
+@derive(Copy, Eq) pub struct Camera { pub x: f64 = 0.0, pub y: f64 = 0.0, pub zoom: f64 = 1.0 }
+
+@derive(Copy, Eq) pub struct Spot { pub x: f64, pub y: f64 }
+
+@derive(Copy, Eq) pub struct Area { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+pub fn Area.right(a: Area) -> f64 { a.x + a.w }
+pub fn Area.bottom(a: Area) -> f64 { a.y + a.h }
+pub fn Area.middle(a: Area) -> Spot { Spot { x: a.x + a.w / 2.0, y: a.y + a.h / 2.0 } }
+pub fn Area.has(a: Area, p: Spot) -> bool { p.x >= a.x && p.x <= a.right() && p.y >= a.y && p.y <= a.bottom() }
+pub fn Area.meets(a: Area, b: Area) -> bool { a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom() }
+pub fn Area.holds(a: Area, b: Area) -> bool { b.x >= a.x && b.y >= a.y && b.right() <= a.right() && b.bottom() <= a.bottom() }
+pub fn Area.grown(a: Area, by: f64) -> Area { Area { x: a.x - by, y: a.y - by, w: a.w + by * 2.0, h: a.h + by * 2.0 } }
+pub fn Area.with(a: Area, b: Area) -> Area {
+    let (x, y) = (std.f64.min(a.x, b.x), std.f64.min(a.y, b.y))
+    Area { x, y, w: std.f64.max(a.right(), b.right()) - x, h: std.f64.max(a.bottom(), b.bottom()) - y }
+}
+
+/// The box between two corners, whichever they are.
+pub fn between(a: Spot, b: Spot) -> Area { Area { x: std.f64.min(a.x, b.x), y: std.f64.min(a.y, b.y), w: (a.x - b.x).abs(), h: (a.y - b.y).abs() } }
+
+pub fn Camera.to_board(c: Camera, x: f32, y: f32) -> Spot { Spot { x: c.x + x.to_f64() / c.zoom, y: c.y + y.to_f64() / c.zoom } }
+pub fn Camera.to_window(c: Camera, p: Spot) -> ui.canvas.Pt { ui.canvas.Pt { x: ((p.x - c.x) * c.zoom).to_f32(), y: ((p.y - c.y) * c.zoom).to_f32() } }
+pub fn Camera.rect(c: Camera, a: Area) -> ui.Rect { ui.Rect { x: ((a.x - c.x) * c.zoom).to_f32(), y: ((a.y - c.y) * c.zoom).to_f32(), w: (a.w * c.zoom).to_f32(), h: (a.h * c.zoom).to_f32() } }
+pub fn Camera.sees(c: Camera, view_: ui.Size) -> Area { Area { x: c.x, y: c.y, w: view_.w.to_f64() / c.zoom, h: view_.h.to_f64() / c.zoom } }
+
+/// Larger or smaller around a point of the window, which stays where it is.
+pub fn Camera.zoomed(c: Camera, to: f64, x: f32, y: f32) -> Camera {
+    let zoom = std.f64.min(ZOOM_MAX, std.f64.max(ZOOM_MIN, to))
+    let p = c.to_board(x, y)
+    Camera { x: p.x - x.to_f64() / zoom, y: p.y - y.to_f64() / zoom, zoom }
+}
+
+/// Shows all of an area, with room around it, and never larger than `most`.
+pub fn fitted(a: Area, view_: ui.Size, room: f64, most: f64) -> Camera {
+    let (w, h) = (std.f64.max(1.0, view_.w.to_f64() - room * 2.0), std.f64.max(1.0, view_.h.to_f64() - room * 2.0))
+    let zoom = std.f64.min(most, std.f64.max(ZOOM_MIN, std.f64.min(w / std.f64.max(a.w, 1.0), h / std.f64.max(a.h, 1.0))))
+    let m = a.middle()
+    Camera { x: m.x - view_.w.to_f64() / zoom / 2.0, y: m.y - view_.h.to_f64() / zoom / 2.0, zoom }
+}
+
+pub fn area_of(p: whiteboard.canvas.Place) -> Area { Area { x: p.x, y: p.y, w: p.width, h: p.height } }
+pub fn placed(p: whiteboard.canvas.Place, a: Area) -> whiteboard.canvas.Place { whiteboard.canvas.Place { x: a.x, y: a.y, width: a.w, height: a.h, rotation: p.rotation } }
+
+pub fn turned(p: Spot, about: Spot, degrees: f64) -> Spot {
+    if degrees == 0.0 { return p }
+    let (s, c) = std.f64.sin_cos(degrees * std.f64.PI / 180.0)
+    let (dx, dy) = (p.x - about.x, p.y - about.y)
+    Spot { x: about.x + dx * c - dy * s, y: about.y + dx * s + dy * c }
+}
+
+/// The box around an item as it stands, turned or not.
+pub fn bounds(p: whiteboard.canvas.Place) -> Area {
+    let a = area_of(p)
+    if p.rotation == 0.0 { return a }
+    let m = a.middle()
+    let first = turned(Spot { x: a.x, y: a.y }, m, p.rotation)
+    let out = Area { x: first.x, y: first.y, w: 0.0, h: 0.0 }
+    for q in [Spot { x: a.right(), y: a.y }, Spot { x: a.right(), y: a.bottom() }, Spot { x: a.x, y: a.bottom() }] {
+        let t = turned(q, m, p.rotation)
+        out = out.with(Area { x: t.x, y: t.y, w: 0.0, h: 0.0 })
+    }
+    out
+}
+
+priv fn ring(n: u64, from_: f64, far: |u64| -> f64 from { far }) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for i in 0..n {
+        let (s, c) = std.f64.sin_cos(from_ + i.to_f64() / n.to_f64() * std.f64.TAU)
+        out.push(Spot { x: 0.5 + c * far(i) * 0.5, y: 0.5 + s * far(i) * 0.5 })
+    }
+    out
+}
+
+priv fn at(x: f64, y: f64) -> Spot { Spot { x, y } }
+
+/// The corners of a shape in a box of 1 by 1.
+pub fn outline(k: whiteboard.canvas.ShapeKind) -> Vec<Spot> {
+    let up = 0.0 - std.f64.PI / 2.0
+    match k {
+        .Rectangle | .Rounded => [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)]
+        .Ellipse => ring(48, 0.0, { _ => 1.0 })
+        .Triangle => [at(0.5, 0.0), at(1.0, 1.0), at(0.0, 1.0)]
+        .Diamond => [at(0.5, 0.0), at(1.0, 0.5), at(0.5, 1.0), at(0.0, 0.5)]
+        .Parallelogram => [at(0.22, 0.0), at(1.0, 0.0), at(0.78, 1.0), at(0.0, 1.0)]
+        .Pentagon => ring(5, up, { _ => 1.0 })
+        .Hexagon => [at(0.25, 0.0), at(0.75, 0.0), at(1.0, 0.5), at(0.75, 1.0), at(0.25, 1.0), at(0.0, 0.5)]
+        .Star => ring(10, up, { i => if i % 2 == 0 { 1.0 } else { 0.45 } })
+        .Cylinder => {
+            let out: Vec<Spot> = []
+            for i in 0..=16u64 { let (s, c) = std.f64.sin_cos(std.f64.PI + i.to_f64() / 16.0 * std.f64.PI); out.push(at(0.5 + c * 0.5, 0.12 + s * 0.12)) }
+            for i in 0..=16u64 { let (s, c) = std.f64.sin_cos(i.to_f64() / 16.0 * std.f64.PI); out.push(at(0.5 + c * 0.5, 0.88 + s * 0.12)) }
+            out
+        }
+        .Cloud => ring(64, 0.0, { i => 0.82 + 0.18 * std.f64.sin(i.to_f64() / 64.0 * std.f64.TAU * 4.0).abs() })
+        .Callout => [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 0.78), at(0.42, 0.78), at(0.22, 1.0), at(0.22, 0.78), at(0.0, 0.78)]
+        .Arrow => [at(0.0, 0.25), at(0.6, 0.25), at(0.6, 0.0), at(1.0, 0.5), at(0.6, 1.0), at(0.6, 0.75), at(0.0, 0.75)]
+        .Cross => [at(0.33, 0.0), at(0.67, 0.0), at(0.67, 0.33), at(1.0, 0.33), at(1.0, 0.67), at(0.67, 0.67), at(0.67, 1.0), at(0.33, 1.0), at(0.33, 0.67), at(0.0, 0.67), at(0.0, 0.33), at(0.33, 0.33)]
+    }
+}
+
+/// A point from which every corner of the shape is seen, so that it can be filled from there.
+pub fn hub(k: whiteboard.canvas.ShapeKind) -> Spot { match k { .Arrow => Spot { x: 0.62, y: 0.5 }, .Triangle => Spot { x: 0.5, y: 0.66 }, .Callout => Spot { x: 0.32, y: 0.4 }, _ => Spot { x: 0.5, y: 0.5 } } }
+
+/// The corners on the board, turned with the item.
+pub fn corners(k: whiteboard.canvas.ShapeKind, p: whiteboard.canvas.Place) -> Vec<Spot> {
+    let m = area_of(p).middle()
+    [turned(Spot { x: p.x + q.x * p.width, y: p.y + q.y * p.height }, m, p.rotation) for q in outline(k)]
+}
+
+pub fn inside(ring_: Vec<Spot>, p: Spot) -> bool {
+    let odd = false
+    let n = ring_.len()
+    for i in 0..n {
+        let (a, b) = (ring_[i], ring_[(i + 1) % n])
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { odd = !odd }
+    }
+    odd
+}
+
+/// How far a point is from a piece of line.
+pub fn away(p: Spot, a: Spot, b: Spot) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let long = dx * dx + dy * dy
+    let t = if long == 0.0 { 0.0 } else { std.f64.min(1.0, std.f64.max(0.0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / long)) }
+    let (ex, ey) = (p.x - a.x - dx * t, p.y - a.y - dy * t)
+    std.f64.sqrt(ex * ex + ey * ey)
+}
+
+/// Is the point on this item? `near` is how far beside a thin line still counts.
+pub fn hits(i: whiteboard.canvas.Item, p: Spot, near: f64) -> bool {
+    let a = area_of(i.place)
+    let q = turned(p, a.middle(), 0.0 - i.place.rotation)
+    if !a.grown(near).has(q) { return false }
+    match i.kind {
+        .Shape => inside(corners(i.shape, i.place), p)
+        .Drawing => {
+            let .Some(d) = i.drawing else { return a.has(q) }
+            let far = near + i.look.stroke_width / 2.0
+            for s in d.strokes {
+                let n = s.points.len() / 2
+                for k in 0..n {
+                    let from_ = Spot { x: a.x + s.points[k * 2], y: a.y + s.points[k * 2 + 1] }
+                    let m = if k + 1 < n { k + 1 } else { k }
+                    if away(q, from_, Spot { x: a.x + s.points[m * 2], y: a.y + s.points[m * 2 + 1] }) <= far { return true }
+                }
+            }
+            false
+        }
+        // A frame is taken by its edge or its title, so that what is in it can be reached.
+        .Frame => !a.grown(0.0 - near * 1.5).has(q)
+        _ => a.has(q)
+    }
+}
+
+// ── the points where an item is taken ───────────────────────────────────────
+
+/// The eight places on the edge, and the one above to turn it: 0 is the top left, then clockwise. 8 turns.
+pub fn handle(a: Area, n: u64, turn_away: f64) -> Spot {
+    let m = a.middle()
+    match n { 0 => Spot { x: a.x, y: a.y }, 1 => Spot { x: m.x, y: a.y }, 2 => Spot { x: a.right(), y: a.y }, 3 => Spot { x: a.right(), y: m.y }, 4 => Spot { x: a.right(), y: a.bottom() }, 5 => Spot { x: m.x, y: a.bottom() }, 6 => Spot { x: a.x, y: a.bottom() }, 7 => Spot { x: a.x, y: m.y }, _ => Spot { x: m.x, y: a.y - turn_away } }
+}
+
+/// The box after a handle was pulled this far. `keep` keeps the ratio when a corner is pulled.
+pub fn pulled(a: Area, n: u64, dx: f64, dy: f64, keep: bool, least: f64) -> Area {
+    let (l, t, r, b) = (a.x, a.y, a.right(), a.bottom())
+    if n == 0 || n == 6 || n == 7 { l = std.f64.min(l + dx, r - least) }
+    if n == 2 || n == 3 || n == 4 { r = std.f64.max(r + dx, l + least) }
+    if n == 0 || n == 1 || n == 2 { t = std.f64.min(t + dy, b - least) }
+    if n == 4 || n == 5 || n == 6 { b = std.f64.max(b + dy, t + least) }
+    if keep && n % 2 == 0 && a.w > 0.0 && a.h > 0.0 {
+        let k = std.f64.max((r - l) / a.w, (b - t) / a.h)
+        let (w, h) = (a.w * k, a.h * k)
+        if n == 0 || n == 6 { l = r - w } else { r = l + w }
+        if n == 0 || n == 2 { t = b - h } else { b = t + h }
+    }
+    Area { x: l, y: t, w: r - l, h: b - t }
+}
+
+/// A box in `was` as it stands after that became `now`: how a selection of many grows.
+pub fn carried_in(x: Area, was: Area, now: Area) -> Area {
+    let (kx, ky) = (if was.w == 0.0 { 1.0 } else { now.w / was.w }, if was.h == 0.0 { 1.0 } else { now.h / was.h })
+    Area { x: now.x + (x.x - was.x) * kx, y: now.y + (x.y - was.y) * ky, w: x.w * kx, h: x.h * ky }
+}
+
+/// How far to shift so that an edge or the middle meets that of another, and the lines that show it.
+pub struct Snap { pub dx: f64 = 0.0, pub dy: f64 = 0.0, pub at_x: Option<f64> = .None, pub at_y: Option<f64> = .None }
+
+pub fn snap(a: Area, others: Vec<Area>, near: f64) -> Snap {
+    let out = Snap {}
+    let (bx, by) = (near, near)
+    for o in others {
+        for x in [a.x, a.middle().x, a.right()] { for y in [o.x, o.middle().x, o.right()] { if (y - x).abs() < bx { bx = (y - x).abs(); out.dx = y - x; out.at_x = .Some(y) } } }
+        for x in [a.y, a.middle().y, a.bottom()] { for y in [o.y, o.middle().y, o.bottom()] { if (y - x).abs() < by { by = (y - x).abs(); out.dy = y - x; out.at_y = .Some(y) } } }
+    }
+    out
+}
+
+// ── connectors ──────────────────────────────────────────────────────────────
+
+pub fn side_spot(p: whiteboard.canvas.Place, s: whiteboard.canvas.Side) -> Spot {
+    let a = area_of(p)
+    let m = a.middle()
+    let q = match s { .Top => Spot { x: m.x, y: a.y }, .Right => Spot { x: a.right(), y: m.y }, .Bottom => Spot { x: m.x, y: a.bottom() }, .Left => Spot { x: a.x, y: m.y }, .Auto => m }
+    turned(q, m, p.rotation)
+}
+
+/// The side that looks most to a point.
+pub fn side_to(a: Area, to: Spot) -> whiteboard.canvas.Side {
+    let m = a.middle()
+    let (dx, dy) = ((to.x - m.x) / std.f64.max(a.w, 1.0), (to.y - m.y) / std.f64.max(a.h, 1.0))
+    if dx.abs() >= dy.abs() { if dx >= 0.0 { .Right } else { .Left } } else if dy >= 0.0 { .Bottom } else { .Top }
+}
+
+priv fn way(s: whiteboard.canvas.Side) -> Spot { match s { .Top => Spot { x: 0.0, y: -1.0 }, .Bottom => Spot { x: 0.0, y: 1.0 }, .Left => Spot { x: -1.0, y: 0.0 }, .Right => Spot { x: 1.0, y: 0.0 }, .Auto => Spot { x: 0.0, y: 0.0 } } }
+
+priv fn flat(s: whiteboard.canvas.Side) -> bool { s == .Left || s == .Right }
+
+pub fn apart(a: Spot, b: Spot) -> f64 { std.f64.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)) }
+
+/// The line of a connector as points, from one end to the other.
+pub fn route(a: (Spot, whiteboard.canvas.Side), b: (Spot, whiteboard.canvas.Side), how: whiteboard.canvas.LineRoute) -> Vec<Spot> {
+    let (p, ps) = a
+    let (q, qs) = b
+    let (u, w) = (way(ps), way(qs))
+    match how {
+        .Straight => [p, q]
+        .Curved => {
+            let far = std.f64.min(220.0, std.f64.max(30.0, std.f64.sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y)) * 0.45))
+            let (c, d) = (Spot { x: p.x + u.x * far, y: p.y + u.y * far }, Spot { x: q.x + w.x * far, y: q.y + w.y * far })
+            let out: Vec<Spot> = []
+            for i in 0..=20u64 {
+                let t = i.to_f64() / 20.0
+                let r = 1.0 - t
+                let (k0, k1, k2, k3) = (r * r * r, 3.0 * r * r * t, 3.0 * r * t * t, t * t * t)
+                out.push(Spot { x: p.x * k0 + c.x * k1 + d.x * k2 + q.x * k3, y: p.y * k0 + c.y * k1 + d.y * k2 + q.y * k3 })
+            }
+            out
+        }
+        .Elbow => {
+            let step = 24.0
+            let (c, d) = (Spot { x: p.x + u.x * step, y: p.y + u.y * step }, Spot { x: q.x + w.x * step, y: q.y + w.y * step })
+            let out: Vec<Spot> = [p, c]
+            let (pf, qf) = (if ps == .Auto { (q.x - p.x).abs() > (q.y - p.y).abs() } else { flat(ps) }, if qs == .Auto { (q.x - p.x).abs() > (q.y - p.y).abs() } else { flat(qs) })
+            if pf && qf { let m = (c.x + d.x) / 2.0; out.push(Spot { x: m, y: c.y }); out.push(Spot { x: m, y: d.y }) }
+            else if !pf && !qf { let m = (c.y + d.y) / 2.0; out.push(Spot { x: c.x, y: m }); out.push(Spot { x: d.x, y: m }) }
+            else if pf { out.push(Spot { x: d.x, y: c.y }) } else { out.push(Spot { x: c.x, y: d.y }) }
+            out.push(d)
+            out.push(q)
+            out
+        }
+    }
+}
+
+/// The middle of a line of points, along its length: where its label stands.
+pub fn halfway(line: Vec<Spot>) -> Spot {
+    let long = 0.0
+    for i in 1..line.len() { long += apart(line[i - 1], line[i]) }
+    let left = long / 2.0
+    for i in 1..line.len() {
+        let d = apart(line[i - 1], line[i])
+        if left <= d && d > 0.0 { let t = left / d; return Spot { x: line[i - 1].x + (line[i].x - line[i - 1].x) * t, y: line[i - 1].y + (line[i].y - line[i - 1].y) * t } }
+        left -= d
+    }
+    line[line.len() - 1]
+}
+
+/// Leaves out points that add nothing to a drawn line.
+pub fn thinned(points: Vec<Spot>, near: f64) -> Vec<Spot> {
+    if points.len() < 3 { return points.clone() }
+    let keep = [false for _ in 0..points.len()]
+    keep[0] = true
+    keep[points.len() - 1] = true
+    let todo: Vec<(u64, u64)> = [(0, points.len() - 1)]
+    while (try todo.pop()).ok() is .Some((a, b)) {
+        let (far, at) = (near, a)
+        for i in a + 1..b { let d = away(points[i], points[a], points[b]); if d > far { far = d; at = i } }
+        if at != a { keep[at] = true; todo.push((a, at)); todo.push((at, b)) }
+    }
+    [points[i] for i in 0..points.len() if keep[i]]
+}

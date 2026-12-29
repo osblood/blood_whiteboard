@@ -1,0 +1,107 @@
+/// What a new board can begin with. Each is one step on an empty board.
+namespace whiteboard_app
+
+pub struct Template { pub name: str, pub about: str, pub icon: hero.theme.IconName }
+
+pub fn templates() -> Vec<Template> {
+    [
+        Template { name: "Blank board", about: "Room for anything", icon: .Plus }
+        Template { name: "Brainstorm", about: "Ideas on notes, by theme", icon: .Lightbulb }
+        Template { name: "Retrospective", about: "What went well, and what next", icon: .RotateCcw }
+        Template { name: "Kanban", about: "Work, from to-do to done", icon: .Columns2 }
+        Template { name: "Mindmap", about: "One thought, and its branches", icon: .Share2 }
+        Template { name: "Flowchart", about: "Steps and decisions", icon: .GitBranch }
+    ]
+}
+
+pub fn blank(kind: whiteboard.canvas.ItemKind, a: Area) -> whiteboard.canvas.Item {
+    whiteboard.canvas.Item { board_sid: "", kind, place: whiteboard.canvas.Place { x: a.x, y: a.y, width: a.w, height: a.h }, look: whiteboard.canvas.Look {} }
+}
+
+pub fn new_kanban(a: Area) -> whiteboard.canvas.Item {
+    let i = blank(.Kanban, a)
+    i.text = "Work"
+    let column = { title: str, color: str => whiteboard.canvas.KanbanColumn { id: "", title: title.clone(), color: color.clone() } }
+    i.kanban = .Some(whiteboard.canvas.Kanban { columns: [column("To do", "#6b7280"), column("Doing", "#3b82f6"), column("Done", "#22c55e")] })
+    i
+}
+
+pub fn new_mindmap(a: Area) -> whiteboard.canvas.Item {
+    let i = blank(.Mindmap, a)
+    i.text = "Mindmap"
+    i.mindmap = .Some(whiteboard.canvas.Mindmap { nodes: [whiteboard.canvas.MindmapNode { id: "n0", text: "Main idea", color: "#8b5cf6" }, whiteboard.canvas.MindmapNode { id: "n1", parent: "n0", text: "First branch", color: "#3b82f6" }, whiteboard.canvas.MindmapNode { id: "n2", parent: "n0", text: "Second branch", color: "#22c55e" }] })
+    grown_to_fit(mut i, 1.0)
+    i
+}
+
+/// A mindmap is as large as what is in it.
+pub fn grown_to_fit(mut i: whiteboard.canvas.Item, scale: f64) {
+    if i.mindmap is .Some(m) { let (_, w, h) = mind_layout(m); i.place.width = w * scale; i.place.height = h * scale }
+}
+
+pub fn new_calendar(a: Area, today: i64) -> whiteboard.canvas.Item {
+    let i = blank(.Calendar, a)
+    i.text = "Calendar"
+    i.calendar = .Some(whiteboard.canvas.Calendar { date: day_text(today) })
+    i
+}
+
+pub fn new_sticky(a: Area, color: str, text: str) -> whiteboard.canvas.Item {
+    let i = blank(.Sticky, a)
+    i.look.fill = color.clone()
+    i.look.font_size = 20.0
+    i.text = text.clone()
+    i
+}
+
+priv fn framed(x: f64, title: str, notes: Vec<str>, color: str, mut out: Vec<whiteboard.canvas.Item>) {
+    let f = blank(.Frame, Area { x, y: 0.0, w: 460.0, h: 620.0 })
+    f.text = title.clone()
+    f.frame = .Some(whiteboard.canvas.Frame { slide: (out.count() { i => i.kind == .Frame } + 1).to_u32() })
+    let at_ = out.len()
+    out.push(move f)
+    for n in 0..notes.len() {
+        let i = new_sticky(Area { x: x + 30.0 + (n % 2).to_f64() * 206.0, y: 40.0 + (n / 2).to_f64() * 206.0, w: 190.0, h: 190.0 }, color, notes[n])
+        i.frame_sid = "new:$at_"
+        i.z = out.len().to_f64()
+        out.push(move i)
+    }
+}
+
+priv fn box(x: f64, y: f64, shape: whiteboard.canvas.ShapeKind, text: str, fill: str) -> whiteboard.canvas.Item {
+    let i = blank(.Shape, Area { x, y, w: 190.0, h: if shape == .Diamond { 130.0 } else { 84.0 } })
+    i.shape = shape
+    i.text = text.clone()
+    i.look.fill = fill.clone()
+    i.look.stroke = "#334155"
+    i
+}
+
+pub fn arrow(a: str, b: str, label: str) -> whiteboard.canvas.Connector {
+    whiteboard.canvas.Connector { board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { item_sid: a.clone() }, to: whiteboard.canvas.ConnectorEnd { item_sid: b.clone(), cap: .Arrow }, label: label.clone(), route: .Elbow }
+}
+
+pub fn from_template(n: u64, today: i64) -> whiteboard.canvas.Change {
+    let c = whiteboard.canvas.Change { board_sid: "" }
+    match n {
+        1 => {
+            framed(0.0, "Ideas", ["What if we…", "", "", ""], "#fff3a3", mut c.add_items)
+            framed(500.0, "Worth a try", ["", ""], "#bcd9ff", mut c.add_items)
+            framed(1000.0, "Next steps", ["", ""], "#b5ead7", mut c.add_items)
+        }
+        2 => {
+            framed(0.0, "Went well", ["", ""], "#b5ead7", mut c.add_items)
+            framed(500.0, "Could be better", ["", ""], "#ffb3ba", mut c.add_items)
+            framed(1000.0, "We will do", ["", ""], "#bcd9ff", mut c.add_items)
+        }
+        3 => c.add_items = [new_kanban(Area { x: 0.0, y: 0.0, w: 860.0, h: 560.0 })]
+        4 => c.add_items = [new_mindmap(Area { x: 0.0, y: 0.0, w: 400.0, h: 200.0 })]
+        5 => {
+            c.add_items = [box(0.0, 0.0, .Ellipse, "Start", "#b5ead7"), box(0.0, 160.0, .Rectangle, "Do the work", "#bcd9ff"), box(0.0, 320.0, .Diamond, "Is it good?", "#fff3a3"), box(0.0, 530.0, .Ellipse, "Done", "#b5ead7"), box(320.0, 343.0, .Rectangle, "Make it better", "#ffd6a5")]
+            c.add_connectors = [arrow("new:0", "new:1", ""), arrow("new:1", "new:2", ""), arrow("new:2", "new:3", "yes"), arrow("new:2", "new:4", "no"), arrow("new:4", "new:1", "")]
+        }
+        _ => ()
+    }
+    let _ = today
+    c
+}

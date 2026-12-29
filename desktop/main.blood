@@ -1,0 +1,4 @@
+/// `whiteboard_app`: the window on the whiteboards of this Hero.
+namespace whiteboard_app
+
+pub fn main() -> u8 { 0 }
