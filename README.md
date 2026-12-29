@@ -6,8 +6,8 @@ of its own that is shorter and says more. It speaks binary RPC only.
 ```bash
 make                  # shows all it can do
 make check            # what must be good before a push
-make install          # builds the window and the server, and puts them in ~/hero/bin: hboard and hboard_server
-make run              # the same, and starts the server under hero_proc, as hboard_server
+make install          # builds both programs and puts them in ~/hero/bin: hboard (the server) and hboard_ui (the window)
+make run              # the same, and starts the server under hero_proc, as hboard
 make build tools test-integration   # a real server, 16 people at once, and a kill -9
 ```
 
@@ -22,6 +22,6 @@ It needs Blood 0.0.26, and `blood_lib` and `blood_oschema` beside this repo. `ma
 
 `server/gen/` and `lib/` are not in Git: `make gen` and `make libs` bring them.
 
-**The window** is in [`desktop/`](desktop/README.md): `make app-run` opens it, `make app-test` tries it.
+**The window** is in [`ui/`](ui/README.md): `make ui-run` opens it, `make ui-test` tries it.
 
 **Not here yet:** the intents of the methods.

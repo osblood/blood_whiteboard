@@ -1,6 +1,6 @@
 /// A step of work and the way back. What is done here is first done to the copies in the window, then asked
 /// of the service as one step; the opposite step is made from what was there before.
-namespace whiteboard_app
+namespace hboard_ui
 
 pub fn same_place(a: whiteboard.canvas.Place, b: whiteboard.canvas.Place) -> bool { a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height && a.rotation == b.rotation }
 

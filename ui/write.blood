@@ -1,5 +1,5 @@
 /// Where one types a text: on its place on the board, or large with its preview beside it.
-namespace whiteboard_app
+namespace hboard_ui
 
 priv const STYLES: Vec<(Style, hero.theme.IconName, str, str)> = [
     (.Bold, .Bold, "Bold", "⌘B"), (.Italic, .Italic, "Italic", "⌘I"), (.Strike, .Strikethrough, "Strike through", "⌘⇧X"), (.Code, .Code, "Code", "⌘E"),

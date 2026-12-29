@@ -1,5 +1,5 @@
 /// A field of the panel that is refused.
-namespace whiteboard_app
+namespace hboard_ui
 
 test "a field that is wrong is not kept, and one is told why" {
     let s = State.new("test", "w", false)

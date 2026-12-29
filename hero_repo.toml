@@ -44,6 +44,6 @@ dioxuswidgets = []
 dependencies = []
 
 [[services.binaries]]
-name = "hboard_server"
+name = "hboard"
 server_args = ["--server"]
 description = "The server (--server) and the standard commands."

@@ -1,6 +1,7 @@
 # blood_whiteboard: a contract of its own, services/blood_whiteboard. It does what hero_whiteboard does, and more.
-# The programs are hboard (the window) and hboard_server (the service, which keeps the name blood_whiteboard).
-NAME     = hboard_server
+# The two programs: hboard (the server and the command line, folder server/) and hboard_ui (the window
+# only, folder ui/). The service keeps the name blood_whiteboard.
+NAME     = hboard
 CONTRACT = blood_whiteboard
 
 ##@ The integration test
@@ -8,21 +9,21 @@ CONTRACT = blood_whiteboard
 tools: gen ## Its client, in target/work
 	@$(BLOOD) build --dev work.main -o target/work
 
-##@ The whiteboard in a window (desktop/)
-.PHONY: app app-run app-test install-app
-app: libs ## The window, in target/whiteboard_app
+##@ The whiteboard in a window (ui/)
+.PHONY: ui ui-run ui-test install-ui
+ui: libs ## The window, in target/hboard_ui
 	@mkdir -p target
-	@$(BLOOD) build whiteboard_app.main -o target/whiteboard_app.new && mv -f target/whiteboard_app.new target/whiteboard_app
+	@$(BLOOD) build hboard_ui.main -o target/hboard_ui.new && mv -f target/hboard_ui.new target/hboard_ui
 
-install-app: app ## Build the window and put it in ~/hero/bin, as hboard
-	@mkdir -p $(BIN) && cp target/whiteboard_app $(BIN)/hboard.new && mv -f $(BIN)/hboard.new $(BIN)/hboard
+install-ui: ui ## Build the window and put it in ~/hero/bin, as hboard_ui
+	@mkdir -p $(BIN) && cp target/hboard_ui $(BIN)/hboard_ui.new && mv -f $(BIN)/hboard_ui.new $(BIN)/hboard_ui
 
-# `make install` puts both there: the recipe in the Makefile does hboard_server.
-install: install-app
+# `make install` puts both programs there: the standard recipe does hboard, this adds hboard_ui.
+install: install-ui
 
-app-run: app ## Build it and open it. The server must run: make run
-	@target/whiteboard_app
+ui-run: ui ## Build it and open it. The server must run: make run
+	@target/hboard_ui
 
-app-test: app ## The main work in the window, on the real server, off the screen. PICTURES=<folder> keeps what it saw
+ui-test: ui ## The main work in the window, on the real server, off the screen. PICTURES=<folder> keeps what it saw
 	@$(MAKE) --no-print-directory -C $(BLOOD_LIB) build-mcp
-	@desktop/test/window_test.py target/whiteboard_app $(PICTURES)
+	@ui/test/window_test.py target/hboard_ui $(PICTURES)

@@ -1,4 +1,4 @@
-namespace whiteboard_app
+namespace hboard_ui
 
 priv fn map_of(all: Vec<(str, str)>) -> Vec<whiteboard.canvas.MindmapNode> { [whiteboard.canvas.MindmapNode { id: x.0.clone(), parent: x.1.clone(), text: x.0.clone() } for x in all] }
 priv fn told(nodes: Vec<whiteboard.canvas.MindmapNode>) -> str { std.text.join(["${n.id}<${n.parent}" for n in nodes], " ") }

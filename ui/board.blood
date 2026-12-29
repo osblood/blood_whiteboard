@@ -1,5 +1,5 @@
 /// The window while a board is open: the board itself, and what lies over it.
-namespace whiteboard_app
+namespace hboard_ui
 
 pub fn board(s: State, mut v: ui.View<Msg>) {
     let room = ui.Size { w: v.width(), h: v.height() }

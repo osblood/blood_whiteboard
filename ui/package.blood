@@ -1,7 +1,7 @@
-/// The whiteboard as an app: a window over the service `blood_whiteboard`, made with BloodHeroUI.
+/// `hboard_ui`: the window over the service `blood_whiteboard`, made with BloodHeroUI. Its server is `server/`, the program `hboard`.
 Package {
-    name: "whiteboard_app"
-    entry: "whiteboard_app.main"
+    name: "hboard_ui"
+    entry: "hboard_ui.main"
     ffi: .Some { value: Ffi { symbols: [] } }
     test_deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] }

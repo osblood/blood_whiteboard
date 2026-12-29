@@ -1,5 +1,5 @@
 /// What the panel of properties does: every setting of what is selected, or of the card, column, node or event in it.
-namespace whiteboard_app
+namespace hboard_ui
 
 /// A choice or a step.
 pub enum Set {

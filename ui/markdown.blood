@@ -1,6 +1,6 @@
 /// Markdown: from text to pieces, from pieces to places, and from there on the board or in a preview.
 /// A line stays a line, as one types it on a note. What is HTML stays text.
-namespace whiteboard_app
+namespace hboard_ui
 
 /// Words in one look.
 pub struct Run { pub text: str, pub bold: bool = false, pub soft: bool = false, pub code: bool = false, pub cut: bool = false, pub link: bool = false }

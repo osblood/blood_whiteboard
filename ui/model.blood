@@ -1,5 +1,5 @@
 /// What the window shows and what can happen in it. Every row in here is a copy of one in the service.
-namespace whiteboard_app
+namespace hboard_ui
 
 @derive(Copy, Eq) pub enum Page { Home, Board }
 @derive(Copy, Eq) pub enum Shelf { Recent, Starred, Templates, Trash }

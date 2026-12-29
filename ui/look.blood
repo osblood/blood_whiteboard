@@ -1,5 +1,5 @@
 /// The small pieces that every part of the window is made of.
-namespace whiteboard_app
+namespace hboard_ui
 
 pub fn all(n: f32) -> ui.Insets { ui.Insets.all(n) }
 pub fn sides(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, right: x, top: y, bottom: y } }

@@ -1,5 +1,5 @@
 /// Places and shapes, without a window.
-namespace whiteboard_app
+namespace hboard_ui
 
 priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.001 }
 

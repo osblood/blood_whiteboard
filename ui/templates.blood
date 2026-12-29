@@ -1,5 +1,5 @@
 /// What a new board can begin with. Each is one step on an empty board.
-namespace whiteboard_app
+namespace hboard_ui
 
 /// The names and what they are for come from the server; here is only the picture.
 pub fn icon_of(t: whiteboard.board.TemplateName) -> hero.theme.IconName {

@@ -1,5 +1,5 @@
 /// Steps with their way back, and what is inside kanbans, mindmaps and calendars.
-namespace whiteboard_app
+namespace hboard_ui
 
 priv fn note(sid: str, text: str) -> whiteboard.canvas.Item { whiteboard.canvas.Item { board_sid: "b", kind: .Sticky, sid: .Some(sid.clone()), text: text.clone(), place: whiteboard.canvas.Place { width: 100.0, height: 100.0 }, look: whiteboard.canvas.Look {} } }
 priv fn slip(id: str) -> whiteboard.canvas.KanbanCard { whiteboard.canvas.KanbanCard { id: id.clone(), title: id.clone() } }

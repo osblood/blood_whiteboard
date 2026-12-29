@@ -1,5 +1,5 @@
 /// All boards: what one worked on last, what has a star, templates and the trash.
-namespace whiteboard_app
+namespace hboard_ui
 
 priv const CARD_W: f32 = 236.0
 

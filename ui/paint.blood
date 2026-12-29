@@ -1,5 +1,5 @@
 /// How what stands on a board is painted. All of it goes through the camera, so it is sharp at every size.
-namespace whiteboard_app
+namespace hboard_ui
 
 /// `#rrggbb` or `#rgb`; anything else is `other`.
 pub fn ink_of(hex: str, other: ui.Color, alpha: f32) -> ui.Color {

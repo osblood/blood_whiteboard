@@ -1,5 +1,5 @@
 /// The panel of properties: how what is selected looks, and all that is in it.
-namespace whiteboard_app
+namespace hboard_ui
 
 priv fn group_(mut v: ui.View<Msg>, key: str, title: str, t: hero.theme.Theme, body: (mut ui.View<Msg>) -> ()) {
     v.col(key, ui.Box { gap: 9.0 }) { mut v => hero.text(mut v, "title", title, t, hero.Text { size: 13.0, face: ui.FACE_BOLD, width: .Fill }); body(mut v) }

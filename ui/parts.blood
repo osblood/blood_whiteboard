@@ -1,5 +1,5 @@
 /// What is inside a kanban, a mindmap and a calendar, and where. Painting and the pointer both ask here.
-namespace whiteboard_app
+namespace hboard_ui
 
 @derive(Copy, Eq, Show) pub enum PartKind { Title, Column, Card, AddCard, AddColumn, Node, Fold, Day, Event, More, Back, Next }
 

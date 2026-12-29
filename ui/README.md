@@ -1,11 +1,11 @@
 # The whiteboard window
 
-`whiteboard_app` is the native window on `blood_whiteboard`, written in Blood with BloodHeroUI. It keeps nothing itself: all it shows comes from the service, and all one does goes there.
+`hboard_ui` is the native window on `blood_whiteboard`, written in Blood with BloodHeroUI. It keeps nothing itself: all it shows comes from the service, and all one does goes there.
 
 ```sh
 make run         # the service, in hero_proc
-make app-run     # build the window and open it
-make app-test    # the main work, in windows off the screen, on the real service
+make ui-run     # build the window and open it
+make ui-test    # the main work, in windows off the screen, on the real service
 ```
 
 `WHITEBOARD_SERVICE` names another service than `blood_whiteboard`.

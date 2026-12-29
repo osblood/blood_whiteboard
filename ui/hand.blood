@@ -1,5 +1,5 @@
 /// The hand and the keys: what a press, a pull and a release do with each tool, and every action by name.
-namespace whiteboard_app
+namespace hboard_ui
 
 pub fn take(mut s: State, tool: Tool) {
     s.tool = tool

@@ -1,5 +1,5 @@
 /// What happens on each message, and what is asked of the service for it.
-namespace whiteboard_app
+namespace hboard_ui
 
 /// In the window these are the real service, in a test one in memory.
 pub bundle All = {

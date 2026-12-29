@@ -1,4 +1,4 @@
-namespace whiteboard_app
+namespace hboard_ui
 
 priv fn area(text: str, a: u64, b: u64) -> hero.TextAreaState { let s = hero.TextAreaState.new(text.clone()); let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.doc.Selection { anchor: a, caret: b } }); s }
 priv fn after(text: str, a: u64, b: u64, how: Style) -> str { let s = area(text, a, b); restyle(mut s, how); s.value().to_owned() }

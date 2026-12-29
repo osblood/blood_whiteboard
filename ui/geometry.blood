@@ -1,6 +1,6 @@
 /// Where things are: the camera, the shapes, the lines between them, and what is under the pointer.
 /// Lengths with `f64` are on the board, those with `f32` in the window.
-namespace whiteboard_app
+namespace hboard_ui
 
 pub const ZOOM_MIN: f64 = 0.05
 pub const ZOOM_MAX: f64 = 8.0

@@ -1,5 +1,5 @@
 /// What the panel of properties does to an item, without a window.
-namespace whiteboard_app
+namespace hboard_ui
 
 priv fn a_card(title: str) -> whiteboard.canvas.KanbanCard { whiteboard.canvas.KanbanCard { id: title.clone(), title: title.clone() } }
 
