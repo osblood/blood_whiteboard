@@ -66,12 +66,12 @@ test "no two nodes of a mindmap lie on each other, and a fold hides what is unde
     let m = tree()
     for way in [whiteboard.canvas.MindmapDirection.Right, .Down] {
         m.direction = way
-        let (all, w, h) = mind_layout(m)
+        let (all, w, h) = mind_layout(m, 1.0)
         assert all.len() == 6
         for i in 0..all.len() { let (_, x) = all[i]; assert x.x >= 0.0 && x.y >= 0.0 && x.right() <= w && x.bottom() <= h; for k in i + 1..all.len() { let (_, y) = all[k]; assert !x.meets(y) } }
     }
     m.nodes[1].collapsed = true
-    let (few, _, _) = mind_layout(m)
+    let (few, _, _) = mind_layout(m, 1.0)
     assert few.len() == 3
     assert under(m, "a").len() == 4 && under(m, "b").len() == 1 && under(m, "r").len() == 6
 }

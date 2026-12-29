@@ -12,7 +12,7 @@ pub fn same_look(a: whiteboard.canvas.Look, b: whiteboard.canvas.Look) -> bool {
 priv fn same_end(a: whiteboard.canvas.ConnectorEnd, b: whiteboard.canvas.ConnectorEnd) -> bool { a.item_sid == b.item_sid && a.side == b.side && a.x == b.x && a.y == b.y && a.cap == b.cap }
 
 /// The contents have no equality of their own; as text they do.
-priv fn same_content(a: whiteboard.canvas.Item, b: whiteboard.canvas.Item) -> bool {
+pub fn same_content(a: whiteboard.canvas.Item, b: whiteboard.canvas.Item) -> bool {
     bare(a) == bare(b)
 }
 
@@ -49,6 +49,8 @@ pub fn line_edit(was: whiteboard.canvas.Connector, now: whiteboard.canvas.Connec
     if was.stroke != now.stroke { e.stroke = .Some(now.stroke.clone()); any = true }
     if was.stroke_width != now.stroke_width { e.stroke_width = .Some(now.stroke_width); any = true }
     if was.dash != now.dash { e.dash = .Some(now.dash); any = true }
+    if was.font_size != now.font_size { e.font_size = .Some(now.font_size); any = true }
+    if was.text_color != now.text_color { e.text_color = .Some(now.text_color.clone()); any = true }
     if was.z != now.z { e.z = .Some(now.z); any = true }
     if any { .Some(e) } else { .None }
 }
@@ -98,6 +100,8 @@ pub fn opposite(c: whiteboard.canvas.Change, items: Vec<whiteboard.canvas.Item>,
             if e.stroke is .Some(_) { b.stroke = .Some(l.stroke.clone()) }
             if e.stroke_width is .Some(_) { b.stroke_width = .Some(l.stroke_width) }
             if e.dash is .Some(_) { b.dash = .Some(l.dash) }
+            if e.font_size is .Some(_) { b.font_size = .Some(l.font_size) }
+            if e.text_color is .Some(_) { b.text_color = .Some(l.text_color.clone()) }
             if e.z is .Some(_) { b.z = .Some(l.z) }
             out.edit_connectors.push(move b)
         }

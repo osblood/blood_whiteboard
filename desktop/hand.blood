@@ -106,7 +106,7 @@ priv fn press(mut s: State, p: Spot, clicks: u32, mods: ui.Mods) needs { All } f
         }
         let known = s.sel.contains(sid)
         if !known { s.sel = s.group_of(sid); s.sel_lines = []; s.part = "" }
-        if known || s.items[n].kind == .Mindmap || s.items[n].kind == .Kanban { if press_part(mut s, n, p)? { return } }
+        if known || s.items[n].kind is .Mindmap | .Kanban | .Calendar { if press_part(mut s, n, p)? { return } }
         if s.any_locked() { return }
         begin(mut s, s.family(s.sel), [])
         s.grip = .Move { at: p, moved: false }
@@ -156,6 +156,9 @@ priv fn press_part(mut s: State, n: u64, p: Spot) -> bool needs { All } fails { 
         }
         .AddColumn => { begin(mut s, [sid], []); if s.items[n].kanban.take() is .Some(k) { k.columns.push(whiteboard.canvas.KanbanColumn { id: "", title: "New column", color: "#8b5cf6" }); s.items[n].kanban = .Some(move k); s.items[n].place.width += 220.0 }; settle(mut s)?; true }
         .Back | .Next => { begin(mut s, [sid], []); let today = s.today(); if s.items[n].calendar.take() is .Some(c) { c.date = calendar_step(c, if x.kind == .Next { 1 } else { -1 }, today); s.items[n].calendar = .Some(move c) }; settle(mut s)?; true }
+        // The item itself can still be moved by it.
+        .Column | .Event => { s.part = x.id.clone(); false }
+        .More => { begin(mut s, [sid], []); if s.items[n].calendar.take() is .Some(c) { c.r#view = .Day; c.date = x.id.clone(); s.items[n].calendar = .Some(move c) }; settle(mut s)?; true }
         _ => { s.part = ""; false }
     }
 }
@@ -163,7 +166,7 @@ priv fn press_part(mut s: State, n: u64, p: Spot) -> bool needs { All } fails { 
 /// Puts a changed mindmap back in its item, which grows with it.
 pub fn refit(mut i: whiteboard.canvas.Item, move m: whiteboard.canvas.Mindmap) {
     // The size of a node stays; a map with one level more is wider.
-    let k = if i.mindmap is .Some(old) { mind_scale(old, area_of(i.place)) } else { 1.0 }
+    let k = if i.mindmap is .Some(old) { mind_scale(old, area_of(i.place), factor(i.look)) } else { 1.0 }
     i.mindmap = .Some(move m)
     grown_to_fit(mut i, k)
 }
@@ -411,7 +414,7 @@ priv fn pressed(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Ms
     if mods.cmd || mods.ctrl {
         let act: Option<Act> = match key {
             .Char { ch: 122 } => .Some(if mods.shift { .Redo } else { .Undo }), .Char { ch: 121 } => .Some(.Redo), .Char { ch: 97 } => .Some(.SelectAll), .Char { ch: 99 } => .Some(.Copy), .Char { ch: 120 } => .Some(.Cut), .Char { ch: 118 } => .Some(.Paste), .Char { ch: 100 } => .Some(.Duplicate)
-            .Char { ch: 103 } => .Some(if mods.shift { .Ungroup } else { .Group }), .Char { ch: 108 } => .Some(.Lock), .Char { ch: 98 } => .Some(.Bold), .Char { ch: 93 } => .Some(.Front), .Char { ch: 91 } => .Some(.Back), .Char { ch: 61 } | .Char { ch: 43 } => .Some(.ZoomIn), .Char { ch: 45 } => .Some(.ZoomOut), .Char { ch: 48 } => .Some(.ZoomFull), _ => .None
+            .Char { ch: 103 } => .Some(if mods.shift { .Ungroup } else { .Group }), .Char { ch: 108 } => .Some(.Lock), .Char { ch: 98 } => .Some(.Bold), .Char { ch: 105 } => .Some(.Format), .Char { ch: 93 } => .Some(.Front), .Char { ch: 91 } => .Some(.Back), .Char { ch: 61 } | .Char { ch: 43 } => .Some(.ZoomIn), .Char { ch: 45 } => .Some(.ZoomOut), .Char { ch: 48 } => .Some(.ZoomFull), _ => .None
         }
         if act is .Some(a) { act_on(mut s, a, mut cmds)? }
         return
@@ -491,7 +494,7 @@ pub fn moved_node(nodes: Vec<whiteboard.canvas.MindmapNode>, k: u64, act: Act) -
     .Some(out)
 }
 
-priv fn move_node(mut s: State, act: Act) needs { All } fails { rpcbin.Fault } {
+pub fn move_node(mut s: State, act: Act) needs { All } fails { rpcbin.Fault } {
     let .Some((n, k)) = s.node() else { return }
     let .Some(m) = s.items[n].mindmap.clone() else { return }
     if act == .Fold { if !(m.nodes.any() { x => x.parent == m.nodes[k].id }) { return }; m.nodes[k].collapsed = !m.nodes[k].collapsed }
@@ -570,7 +573,8 @@ pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fail
                 s.part = up
                 return settle(mut s)?
             }
-            if s.one() is .Some(n) && s.part != "" && s.items[n].kanban.clone() is .Some(k) {
+            if s.event() is .Some(_) { return set_on(mut s, .PartRemove)? }
+            if s.card() is .Some((n, _, _)) && s.items[n].kanban.clone() is .Some(k) {
                 begin(mut s, [s.sel[0].clone()], [])
                 let part = s.part.clone()
                 for c in 0..k.columns.len() { k.columns[c].cards.retain { x => x.id != part } }
@@ -596,8 +600,8 @@ pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fail
             }?
         }
         .SpreadX | .SpreadY => spread(mut s, act == .SpreadX)?
-        .Larger => change_selected(mut s) { i => i.look.font_size = std.f64.min(200.0, std.f64.floor(i.look.font_size * 1.2 + 0.5)) }?
-        .Smaller => change_selected(mut s) { i => i.look.font_size = std.f64.max(6.0, std.f64.floor(i.look.font_size / 1.2 + 0.5)) }?
+        .Larger => change_selected(mut s) { i => resized(mut i, std.f64.floor(i.look.font_size * 1.2 + 0.5)) }?
+        .Smaller => change_selected(mut s) { i => resized(mut i, std.f64.floor(i.look.font_size / 1.2 + 0.5)) }?
         .Bold => change_selected(mut s) { i => i.look.bold = !i.look.bold }?
         .WordsLeft => change_selected(mut s) { i => i.look.align = .Left }?
         .WordsCenter => change_selected(mut s) { i => i.look.align = .Center }?
@@ -616,10 +620,11 @@ pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fail
         .ZoomFull => s.cam = s.cam.zoomed(1.0, cx, cy)
         .Edit => if s.one() is .Some(n) { write_in(mut s, n, .None) } else if s.sel.len() == 0 && s.sel_lines.len() == 1 && s.line_at(s.sel_lines[0]) is .Some(n) { write_label(mut s, n) }
         .Slide => change_selected(mut s) { i => if i.frame is .Some(f) { i.frame = .Some(whiteboard.canvas.Frame { slide: f.slide + 1 }) } }?
-        .Direction => if s.one() is .Some(n) && s.items[n].mindmap.clone() is .Some(m) { begin(mut s, [s.sel[0].clone()], []); let k = mind_scale(m, area_of(s.items[n].place)); m.direction = if m.direction == .Right { .Down } else { .Right }; s.items[n].mindmap = .Some(m.clone()); grown_to_fit(mut s.items[n], k); settle(mut s)? }
+        .Direction => if s.one() is .Some(n) && s.items[n].mindmap is .Some(m) { let to: whiteboard.canvas.MindmapDirection = if m.direction == .Right { .Down } else { .Right }; set_on(mut s, .Way { to })? }
         .View => change_selected(mut s) { i => if i.calendar.take() is .Some(c) { c.r#view = match c.r#view { .Month => .Week, .Week => .Day, .Day => .Month }; i.calendar = .Some(move c) } }?
         .Star => { let _ = whiteboard.board.BoardApi.board_star(s.board_sid())?; s.board = .Some(whiteboard.board.BoardApi.board_open(s.board_sid())?) }
         .Export => s.file = .Some(whiteboard.board.BoardApi.board_export(s.board_sid())?)
+        .Format => s.panel = if s.panel == .Format { .None } else { .Format }
         .Minimap => s.minimap = !s.minimap
         .Grid => if s.board is .Some(b) {
             let pattern: whiteboard.board.BackgroundPattern = match b.background.pattern { .Dots => .Grid, .Grid => .Lines, .Lines => .Plain, .Plain => .Dots }

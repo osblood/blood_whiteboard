@@ -43,6 +43,8 @@ ConnectorEdit = {
   stroke?:       str
   stroke_width?: f64
   dash?:         LineDash
+  font_size?:    f64
+  text_color?:   str
   z?:            f64
 }
 

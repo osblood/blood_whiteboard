@@ -16,6 +16,13 @@ pub fn check_day(field: str, x: str) fails { rpcbin.Fault } {
     if x == "" { return () }
     let _ = std.time.parse_date(x) catch { _ => fail store.refused("$field: `$x` is not a day like 2026-12-31") }
 }
+/// `HH:MM`, of a day with 24 hours.
+pub fn check_time(field: str, x: str) fails { rpcbin.Fault } {
+    if x == "" { return () }
+    let p = x.split(":")
+    let ok = x.len() == 5 && p.len() == 2 && p[0].len() == 2 && (std.num.parse_u64(p[0]) ?? 99) < 24 && (std.num.parse_u64(p[1]) ?? 99) < 60
+    if !ok { fail store.refused("$field: `$x` is not a time like 09:30") }
+}
 pub fn check_number(field: str, x: f64) fails { rpcbin.Fault } {
     if !(x > -10000000.0 && x < 10000000.0) { fail store.refused("$field: a number between -10000000 and 10000000") }
 }
@@ -50,12 +57,15 @@ priv fn tidy_kanban(mut k: Kanban) fails { rpcbin.Fault } {
         for j in 0..k.columns[i].cards.len() {
             if k.columns[i].cards[j].id == "" { k.columns[i].cards[j].id = "$next"; next += 1 }
             whiteboard.check_day("deadline", k.columns[i].cards[j].deadline)?
+            whiteboard.check_color("color", k.columns[i].cards[j].color)?
         }
     }
 }
 
 priv fn tidy_mindmap(mut m: Mindmap) fails { rpcbin.Fault } {
     if m.nodes.len() == 0 { fail store.refused("mindmap: it has at least its root") }
+    if !(m.node_width == 0.0 || (m.node_width >= 60.0 && m.node_width <= 600.0)) { fail store.refused("node_width: 0, or from 60 to 600") }
+    if !(m.spacing == 0.0 || (m.spacing >= 0.3 && m.spacing <= 4.0)) { fail store.refused("spacing: 0, or from 0.3 to 4") }
     let ids = [n.id.clone() for n in m.nodes if n.id != ""]
     check_ids("mindmap", ids)?
     let next = next_id(ids)
@@ -82,6 +92,7 @@ priv fn tidy_calendar(mut c: Calendar) fails { rpcbin.Fault } {
         if c.events[i].date == "" { fail store.refused("calendar: an event has a date") }
         whiteboard.check_day("date", c.events[i].date)?
         whiteboard.check_color("color", c.events[i].color)?
+        whiteboard.check_time("time", c.events[i].time)?
     }
 }
 
@@ -141,6 +152,8 @@ impl store.Rules for Connector {
     fn before(mut x: Self) fails { rpcbin.Fault } {
         for (name, v) in [("from.x", x.r#from.x), ("from.y", x.r#from.y), ("to.x", x.to.x), ("to.y", x.to.y), ("z", x.z)] { whiteboard.check_number(name, v)? }
         whiteboard.check_color("stroke", x.stroke)?
+        whiteboard.check_color("text_color", x.text_color)?
+        if !(x.font_size == 0.0 || (x.font_size >= 1.0 && x.font_size <= 1000.0)) { fail store.refused("font_size: 0, or from 1 to 1000") }
         if !(x.stroke_width >= 0.0 && x.stroke_width <= 200.0) { fail store.refused("stroke_width: from 0 to 200") }
         if x.r#from.item_sid != "" && x.r#from.item_sid == x.to.item_sid { fail store.refused("connector: both ends are on the same item") }
     }

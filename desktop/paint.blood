@@ -137,8 +137,9 @@ pub fn item(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, mut v
             if !typing { v.stack("words", all_of()) { mut v => marked(mut v, i.text, ui.Rect { x: r.x + r.w * px, y: r.y + r.h * py + (if i.shape == .Triangle { 0.0 } else { 0.0 }), w: r.w * (1.0 - px * 2.0), h: r.h * (1.0 - py * if i.shape == .Triangle { 1.1 } else if i.shape == .Callout { 5.0 } else { 2.0 }) }, size, face_of(i.look), ink_of(i.look.text_color, if body.a < 0.3 { plain } else if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, a), link, i.look.align, i.look.valign, true) } }
         }
         .Frame => {
-            edged(mut v, r, ink_of(i.look.fill, if t.is_dark() { hero.ink(t.surface).scale_alpha(0.55) } else { ui.Color.from_rgb(0xffffff, 0.75) }, 1.0), 6.0, ink_of(i.look.stroke, line, 1.0), 1.0)
-            line_of(mut v, i.text, ui.Rect { x: r.x + 2.0, y: r.y - 24.0, w: r.w, h: 20.0 }, 13.0, ui.FACE_MEDIUM, faint, .Start)
+            edged(mut v, r, ink_of(i.look.fill, if t.is_dark() { hero.ink(t.surface).scale_alpha(0.55) } else { ui.Color.from_rgb(0xffffff, 0.75) }, 1.0), 6.0, ink_of(i.look.stroke, line, 1.0), if i.look.stroke == "" { 1.0 } else { std.f32.max(1.0, i.look.stroke_width.to_f32() * z) })
+            let big = 13.0 * factor(i.look).to_f32()
+            line_of(mut v, i.text, ui.Rect { x: r.x + 2.0, y: r.y - 4.0 - big * 1.5, w: r.w, h: big * 1.5 }, big, if i.look.font == .Mono { ui.FACE_MONO } else if i.look.bold { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, ink_of(i.look.text_color, faint, 1.0), .Start)
         }
         .Drawing => if i.drawing is .Some(d) {
             let ink = ink_of(i.look.stroke, plain, if d.highlighter { 0.38 * a } else { a })
@@ -167,12 +168,19 @@ pub fn item(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, mut v
         .Image => { edged(mut v, r, paper, 6.0, line, 1.0); words(mut v, if i.text != "" { "Image: ${i.text}" } else { "Image" }, r.inset(8.0), std.f32.min(15.0 * z, 15.0), ui.FACE_REGULAR, faint, .Center, .Middle, true) }
         .Webpage => {
             shade(mut v, r, 8.0 * z, std.f32.min(z, 1.5))
-            edged(mut v, r, paper, 8.0 * z, line, 1.0)
+            edged(mut v, r, ink_of(i.look.fill, paper, a), 8.0 * z, ink_of(i.look.stroke, line, a), 1.0)
             fill(mut v, ui.Rect { h: std.f32.min(36.0 * z, r.h), ..r }, hero.ink(t.default).scale_alpha(a), 8.0 * z)
             line_of(mut v, i.link, ui.Rect { x: r.x + 14.0 * z, y: r.y, w: r.w - 28.0 * z, h: 36.0 * z }, 13.0 * z, ui.FACE_REGULAR, faint, .Start)
-            words(mut v, if i.text != "" { i.text } else { "Web page" }, ui.Rect { x: r.x + 14.0 * z, y: r.y + 44.0 * z, w: r.w - 28.0 * z, h: r.h - 52.0 * z }, 18.0 * z, ui.FACE_MEDIUM, plain, .Center, .Middle, true)
+            words(mut v, if i.text != "" { i.text } else { "Web page" }, ui.Rect { x: r.x + 14.0 * z, y: r.y + 44.0 * z, w: r.w - 28.0 * z, h: r.h - 52.0 * z }, 18.0 * z * factor(i.look).to_f32(), if i.look.font == .Mono { ui.FACE_MONO } else if i.look.bold { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, ink_of(i.look.text_color, plain, a), .Center, .Middle, true)
         }
-        .Document => { shade(mut v, r, 6.0 * z, std.f32.min(z, 1.5)); edged(mut v, r, paper, 6.0 * z, line, 1.0); if !typing { marked(mut v, i.text, r.inset(24.0 * z), 15.0 * z, ui.FACE_REGULAR, plain, hero.ink(t.link), .Left, .Top, false) } }
+        .Document => {
+            let body = ink_of(i.look.fill, paper, a)
+            shade(mut v, r, 6.0 * z, std.f32.min(z, 1.5))
+            edged(mut v, r, body, 6.0 * z, ink_of(i.look.stroke, line, a), if i.look.stroke == "" { 1.0 } else { std.f32.max(1.0, i.look.stroke_width.to_f32() * z) })
+            // A document that nobody set begins at the left; "in the middle" is only what an item starts with.
+            let side = if i.look.valign == .Middle && i.look.align == .Center { whiteboard.canvas.HorizontalAlign.Left } else { i.look.align }
+            if !typing { marked(mut v, i.text, r.inset(24.0 * z), 15.0 * z * factor(i.look).to_f32(), face_of(i.look), ink_of(i.look.text_color, if i.look.fill == "" { plain } else if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, 1.0), link, side, .Top, false) }
+        }
         .Kanban => if i.kanban is .Some(k) { kanban(s, c, i, k, mut v) }
         .Mindmap => if i.mindmap is .Some(m) { mindmap(s, c, room, i, m, mut v) }
         .Calendar => if i.calendar is .Some(k) { calendar(s, c, i, k, mut v) }
@@ -183,40 +191,77 @@ pub fn all_of() -> ui.Box { ui.Box { h: .Fill } }
 
 priv fn kanban(s: State, c: Camera, i: whiteboard.canvas.Item, k: whiteboard.canvas.Kanban, mut v: ui.View<Msg>) {
     let t = s.theme
-    let z = c.zoom.to_f32()
+    let f = factor(i.look)
+    let (z, zf) = (c.zoom.to_f32(), (c.zoom * f).to_f32())
     let r = c.rect(area_of(i.place))
-    let (plain, faint, accent) = (hero.ink(t.foreground), hero.ink(t.muted), hero.ink(t.accent))
+    let a = i.look.opacity.to_f32()
+    let (body, faint) = (ink_of(i.look.fill, hero.ink(t.surface), a), hero.ink(t.muted))
+    let plain = ink_of(i.look.text_color, if i.look.fill == "" { hero.ink(t.foreground) } else if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, 1.0)
     shade(mut v, r, 12.0 * z, std.f32.min(z, 1.5))
-    edged(mut v, r, ink_of(i.look.fill, hero.ink(t.surface), 1.0), 12.0 * z, hero.ink(t.border), 1.0)
+    edged(mut v, r, body, 12.0 * z, ink_of(i.look.stroke, hero.ink(t.border), 1.0), if i.look.stroke == "" { 1.0 } else { std.f32.max(1.0, i.look.stroke_width.to_f32() * z) })
     let picked = s.sel.contains(sid_of(i.sid))
-    for x in kanban_parts(k, area_of(i.place)) {
+    for x in kanban_parts(k, area_of(i.place), f) {
         let q = c.rect(x.at)
         match x.kind {
-            .Title => line_of(mut v, i.text, ui.Rect { x: q.x + 14.0 * z, w: q.w - 14.0 * z, ..q }, 17.0 * z, ui.FACE_BOLD, plain, .Start)
+            .Title => line_of(mut v, i.text, ui.Rect { x: q.x + 14.0 * z, w: q.w - 14.0 * z, ..q }, 17.0 * zf, title_face(i.look), plain, .Start)
             .AddColumn => { fill(mut v, q, hero.ink(t.default), 8.0 * z); line_of(mut v, "+", q, 18.0 * z, ui.FACE_REGULAR, faint, .Center) }
             .Column => {
                 let col: view whiteboard.canvas.KanbanColumn = k.columns[x.index]
-                fill(mut v, q, hero.ink(t.default).scale_alpha(0.7), 9.0 * z)
-                fill(mut v, ui.Rect { x: q.x + 10.0 * z, y: q.y + 14.0 * z, w: 8.0 * z, h: 8.0 * z }, ink_of(col.color, faint, 1.0), 4.0 * z)
+                let own = ink_of(col.color, faint, 1.0)
+                let ground = if k.tinted && col.color != "" { ui.Color.mix_srgb(hero.ink(t.surface), own, 0.2) } else { hero.ink(t.default).scale_alpha(0.7) }
+                let on = picked && s.part == x.id
+                edged(mut v, q, ground, 9.0 * z, if on { hero.ink(t.accent) } else { ui.Color.clear() }, if on { 2.0 } else { 0.0 })
+                fill(mut v, ui.Rect { x: q.x + 10.0 * z, y: q.y + 18.0 * zf - 4.0 * z, w: 8.0 * z, h: 8.0 * z }, own, 4.0 * z)
                 let full = col.limit > 0 && col.cards.len().to_u32() > col.limit
-                line_of(mut v, col.title, ui.Rect { x: q.x + 25.0 * z, y: q.y, w: q.w - 65.0 * z, h: 36.0 * z }, 14.0 * z, ui.FACE_MEDIUM, plain, .Start)
-                line_of(mut v, if col.limit > 0 { "${col.cards.len()}/${col.limit}" } else { "${col.cards.len()}" }, ui.Rect { x: q.x + q.w - 42.0 * z, y: q.y, w: 32.0 * z, h: 36.0 * z }, 12.0 * z, ui.FACE_REGULAR, if full { hero.ink(t.danger) } else { faint }, .End)
+                line_of(mut v, col.title, ui.Rect { x: q.x + 25.0 * z, y: q.y, w: q.w - 25.0 * z - 40.0 * zf, h: 36.0 * zf }, 14.0 * zf, if i.look.font == .Mono { ui.FACE_MONO } else { ui.FACE_MEDIUM }, hero.ink(t.foreground), .Start)
+                line_of(mut v, if col.limit > 0 { "${col.cards.len()}/${col.limit}" } else { "${col.cards.len()}" }, ui.Rect { x: q.x + q.w - 10.0 * z - 34.0 * zf, y: q.y, w: 34.0 * zf, h: 36.0 * zf }, 12.0 * zf, ui.FACE_REGULAR, if full { hero.ink(t.danger) } else { faint }, .End)
             }
-            .Card => { let held = if s.grip is .Card { card, moved, .. } { moved && card == x.id } else { false }; for col in k.columns { if col.id == x.up { card(mut v, t, col.cards[x.index], q, z, if held { 0.35 } else { 1.0 }, picked && s.part == x.id) } } }
-            .AddCard => line_of(mut v, "+ Add card", ui.Rect { x: q.x + 8.0 * z, w: q.w - 8.0 * z, ..q }, 12.5 * z, ui.FACE_REGULAR, faint, .Start)
+            .Card => { let held = if s.grip is .Card { card, moved, .. } { moved && card == x.id } else { false }; for col in k.columns { if col.id == x.up { card(mut v, t, col.cards[x.index], q, z, i.look, k, s.today(), if held { 0.35 } else { 1.0 }, picked && s.part == x.id) } } }
+            .AddCard => line_of(mut v, "+ Add card", ui.Rect { x: q.x + 8.0 * z, w: q.w - 8.0 * z, ..q }, 12.5 * zf, ui.FACE_REGULAR, faint, .Start)
             _ => ()
         }
     }
-    let _ = accent
 }
 
-pub fn card(mut v: ui.View<Msg>, t: hero.theme.Theme, d: whiteboard.canvas.KanbanCard, q: ui.Rect, z: f32, alpha: f32, picked: bool) {
-    edged(mut v, q, hero.ink(t.surface).scale_alpha(alpha), 7.0 * z, if picked { hero.ink(t.accent) } else { hero.ink(t.border).scale_alpha(alpha) }, if picked { 2.0 } else { 1.0 })
+priv fn title_face(l: whiteboard.canvas.Look) -> u8 { if l.font == .Mono { ui.FACE_MONO } else { ui.FACE_BOLD } }
+
+/// How a day of a card is shown: late is red, within three days is orange. What is done is never late.
+pub fn due_color(t: hero.theme.Theme, d: whiteboard.canvas.KanbanCard, today: i64) -> ui.Color {
+    let day = day_of(d.deadline) ?? today
+    if d.done || day > today + 3 { hero.ink(t.muted) } else if day < today { hero.ink(t.danger) } else { hero.ink(t.warning) }
+}
+
+pub fn card(mut v: ui.View<Msg>, t: hero.theme.Theme, d: whiteboard.canvas.KanbanCard, q: ui.Rect, z: f32, look: whiteboard.canvas.Look, k_: whiteboard.canvas.Kanban, today: i64, alpha: f32, picked: bool) {
+    let f = factor(look)
+    let k = z * f.to_f32()
+    let own = ink_of(d.color, hero.ink(t.surface), 1.0)
+    edged(mut v, q, (if d.color == "" { own } else { ui.Color.mix_srgb(hero.ink(t.surface), own, 0.22) }).scale_alpha(alpha), 7.0 * z, if picked { hero.ink(t.accent) } else { hero.ink(t.border).scale_alpha(alpha) }, if picked { 2.0 } else { 1.0 })
+    if d.color != "" { fill(mut v, ui.Rect { x: q.x + 3.0 * z, y: q.y + 6.0 * z, w: 3.0 * z, h: q.h - 12.0 * z }, own.scale_alpha(alpha), 1.5 * z) }
     let (plain, faint) = (hero.ink(t.foreground).scale_alpha(alpha), hero.ink(t.muted).scale_alpha(alpha))
-    line_of(mut v, if d.done { "✓ ${d.title}" } else { d.title.clone() }, ui.Rect { x: q.x + 10.0 * z, y: q.y, w: q.w - 20.0 * z, h: 44.0 * z }, 13.5 * z, ui.FACE_REGULAR, if d.done { faint } else { plain }, .Start)
-    let more = std.text.join([x.clone() for x in d.tags], " · ")
-    if d.deadline != "" { more = if more == "" { d.deadline.clone() } else { "${d.deadline} · $more" } }
-    line_of(mut v, more, ui.Rect { x: q.x + 10.0 * z, y: q.y + 36.0 * z, w: q.w - 20.0 * z, h: 20.0 * z }, 11.0 * z, ui.FACE_REGULAR, faint, .Start)
+    let (title, notes, last) = card_rows(d, (q.w / z).to_f64(), f, k_.compact)
+    let (x, w) = (q.x + 10.0 * z, q.w - 20.0 * z)
+    let y = q.y + 13.5 * k - 0.5 * k
+    words(mut v, if d.done { "✓ ${d.title}" } else { d.title.clone() }, ui.Rect { x, y, w, h: title.to_f32() * k }, 13.0 * k, face_of(look), if d.done { faint } else { plain }, .Left, .Middle, true)
+    y += title.to_f32() * k
+    if notes > 0.0 { words(mut v, plain_of(d.notes), ui.Rect { x, y: y + 3.0 * k, w, h: (notes - 4.0).to_f32() * k }, 11.0 * k, if look.font == .Mono { ui.FACE_MONO } else { ui.FACE_REGULAR }, faint, .Left, .Top, false); y += notes.to_f32() * k }
+    if last <= 0.0 { return }
+    let at_ = x
+    let row = ui.Rect { x, y: y + 5.0 * k, w: 0.0, h: 16.0 * k }
+    if day_of(d.deadline) is .Some(day) {
+        let (_, m, n) = date_of(day)
+        let text = "$n ${MONTHS[(m - 1).to_u64()][0..3]}"
+        let ink = due_color(t, d, today).scale_alpha(alpha)
+        at_ += badge(mut v, text, ui.Rect { x: at_, ..row }, x + w, k, ink)
+    }
+    for tag in d.tags { if at_ < x + w - 14.0 * k { at_ += badge(mut v, tag, ui.Rect { x: at_, ..row }, x + w, k, hero.ink(t.accent).scale_alpha(alpha)) } }
+}
+
+/// A word on a ground of its own color. Says how far the next one stands.
+priv fn badge(mut v: ui.View<Msg>, text: str, at_: ui.Rect, end: f32, k: f32, ink: ui.Color) -> f32 {
+    let w = std.f32.min(v.measure_text(text, ui.Font.sized(10.5 * k, ui.FACE_MEDIUM)) + 12.0 * k, end - at_.x)
+    fill(mut v, ui.Rect { w, ..at_ }, ink.scale_alpha(0.14), 5.0 * k)
+    line_of(mut v, text, ui.Rect { x: at_.x + 5.5 * k, w: w - 10.0 * k, ..at_ }, 10.5 * k, ui.FACE_MEDIUM, ink, .Start)
+    w + 5.0 * k
 }
 
 /// The color of a node: its own, or that of the nearest one above it that has one.
@@ -234,11 +279,12 @@ priv fn node_color(m: whiteboard.canvas.Mindmap, k: u64) -> str {
 
 priv fn mindmap(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, m: whiteboard.canvas.Mindmap, mut v: ui.View<Msg>) {
     let t = s.theme
-    let parts = mind_parts(m, area_of(i.place))
+    let f = factor(i.look)
+    let parts = mind_parts(m, area_of(i.place), f)
     let where_: Map<str, ui.Rect> = Map.new()
     for x in parts { if x.kind == .Node { where_.insert(x.id.clone(), c.rect(x.at)) } }
     let down = m.direction == .Down
-    let k = (mind_scale(m, area_of(i.place)) * c.zoom).to_f32()
+    let k = (mind_scale(m, area_of(i.place), f) * c.zoom).to_f32()
     let first: u64 = 0
     while first < m.nodes.len() {
         let last = std.num.min(first + 200, m.nodes.len())
@@ -249,6 +295,13 @@ priv fn mindmap(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, m
                 let up = if x.parent == "" { m.nodes[0].id.clone() } else { x.parent.clone() }
                 if where_.get_cloned(up) is .Some(a) && where_.get_cloned(x.id) is .Some(b) {
                     let (p, q) = if down { (ui.canvas.Pt { x: a.x + a.w / 2.0, y: a.bottom() }, ui.canvas.Pt { x: b.x + b.w / 2.0, y: b.y }) } else { (ui.canvas.Pt { x: a.right(), y: a.y + a.h / 2.0 }, ui.canvas.Pt { x: b.x, y: b.y + b.h / 2.0 }) }
+                    let line = ui.canvas.StrokeStyle { width: std.f32.max(1.0, 2.5 * k), ink: ink_of(node_color(m, n), hero.ink(t.muted), 0.8), caps: 1 }
+                    if m.branches == .Straight { g.line(p, q, line); continue }
+                    if m.branches == .Elbow {
+                        let (e1, e2) = if down { let y = (p.y + q.y) / 2.0; (ui.canvas.Pt { x: p.x, y }, ui.canvas.Pt { x: q.x, y }) } else { let h = (p.x + q.x) / 2.0; (ui.canvas.Pt { x: h, y: p.y }, ui.canvas.Pt { x: h, y: q.y }) }
+                        for (a1, b1) in [(p, e1), (e1, e2), (e2, q)] { if ui.canvas.Pt.dist(a1, b1) > 0.01 { g.line(a1, b1, line) } }
+                        continue
+                    }
                     let (c1, c2) = if down { let y = (p.y + q.y) / 2.0; (ui.canvas.Pt { x: p.x, y }, ui.canvas.Pt { x: q.x, y }) } else { let h = (p.x + q.x) / 2.0; (ui.canvas.Pt { x: h, y: p.y }, ui.canvas.Pt { x: h, y: q.y }) }
                     g.cubic_bezier(p, c1, c2, q, ui.canvas.StrokeStyle { width: std.f32.max(1.0, 2.5 * k), ink: ink_of(node_color(m, n), hero.ink(t.muted), 0.8) })
                 }
@@ -265,7 +318,10 @@ priv fn mindmap(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, m
                 let root = x.index == 0
                 let body = if root { color } else { ui.Color.mix_srgb(hero.ink(t.surface), color, 0.16) }
                 edged(mut v, q, body, 10.0 * k, if picked && s.part == x.id { hero.ink(t.accent) } else { color }, if picked && s.part == x.id { 2.5 } else { std.f32.max(1.0, 1.5 * k) })
-                words(mut v, m.nodes[x.index].text, ui.Rect { x: q.x + 9.0 * k, y: q.y + 3.0 * k, w: q.w - 18.0 * k, h: q.h - 6.0 * k }, 14.0 * k, if root { ui.FACE_BOLD } else { ui.FACE_REGULAR }, if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, .Center, .Middle, true)
+                words(mut v, m.nodes[x.index].text, ui.Rect { x: q.x + 9.0 * k, y: q.y + 3.0 * k, w: q.w - 18.0 * k, h: q.h - 6.0 * k }, 14.0 * k * f.to_f32(), if root { title_face(i.look) } else { face_of(i.look) }, ink_of(if root { "" } else { i.look.text_color }, if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, 1.0), .Center, .Middle, true)
+                // That there is more to read, or somewhere to go.
+                let more = "${if m.nodes[x.index].notes != "" { "≡" } else { "" }}${if m.nodes[x.index].link != "" { "↗" } else { "" }}"
+                if more != "" { line_of(mut v, more, ui.Rect { x: q.x, y: q.y + 1.0 * k, w: q.w - 6.0 * k, h: 12.0 * k }, 10.0 * k, ui.FACE_BOLD, (if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }).scale_alpha(0.65), .End) }
             }
         }
     }
@@ -274,31 +330,49 @@ priv fn mindmap(s: State, c: Camera, room: ui.Size, i: whiteboard.canvas.Item, m
 
 priv fn calendar(s: State, c: Camera, i: whiteboard.canvas.Item, k: whiteboard.canvas.Calendar, mut v: ui.View<Msg>) {
     let t = s.theme
-    let z = c.zoom.to_f32()
+    let f = factor(i.look)
+    let (z, zf) = (c.zoom.to_f32(), (c.zoom * f).to_f32())
     let r = c.rect(area_of(i.place))
     let today = s.today()
-    let (plain, faint) = (hero.ink(t.foreground), hero.ink(t.muted))
+    let body = ink_of(i.look.fill, hero.ink(t.surface), i.look.opacity.to_f32())
+    let plain = ink_of(i.look.text_color, if i.look.fill == "" { hero.ink(t.foreground) } else if is_light(body) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, 1.0)
+    let faint = if i.look.fill == "" && i.look.text_color == "" { hero.ink(t.muted) } else { plain.scale_alpha(0.65) }
+    let face = if i.look.font == .Mono { ui.FACE_MONO } else { ui.FACE_REGULAR }
     shade(mut v, r, 12.0 * z, std.f32.min(z, 1.5))
-    edged(mut v, r, ink_of(i.look.fill, hero.ink(t.surface), 1.0), 12.0 * z, hero.ink(t.border), 1.0)
+    edged(mut v, r, body, 12.0 * z, ink_of(i.look.stroke, hero.ink(t.border), 1.0), if i.look.stroke == "" { 1.0 } else { std.f32.max(1.0, i.look.stroke_width.to_f32() * z) })
     let (y, m, _) = date_of(day_of(k.date) ?? today)
-    let days: u64 = if k.r#view == .Day { 1 } else { 7 }
-    for n in 0..days { let w = r.w / days.to_f32(); line_of(mut v, if k.r#view == .Day { WEEKDAYS[weekday(day_of(k.date) ?? today).to_u64()].clone() } else { WEEKDAYS[n].clone() }, ui.Rect { x: r.x + n.to_f32() * w, y: r.y + 44.0 * z, w, h: 20.0 * z }, 11.5 * z, ui.FACE_MEDIUM, faint, .Center) }
-    let parts = calendar_parts(k, area_of(i.place), today)
+    let (days, wide) = calendar_days(k, today)
+    let left = (weeks_room(k, f) * c.zoom).to_f32()
+    let w = (r.w - left) / wide.to_f32()
+    for n in 0..wide { line_of(mut v, WEEKDAYS[weekday(days[n]).to_u64()], ui.Rect { x: r.x + left + n.to_f32() * w, y: r.y + 44.0 * zf, w, h: 20.0 * zf }, 11.5 * zf, ui.FACE_MEDIUM, faint, .Center) }
+    let picked = s.sel.contains(sid_of(i.sid))
+    let parts = calendar_parts(k, area_of(i.place), today, f)
     for x in parts {
         let q = c.rect(x.at)
         match x.kind {
-            .Title => line_of(mut v, "${i.text}  ${MONTHS[(m - 1).to_u64()]} $y", ui.Rect { x: q.x + 14.0 * z, w: q.w - 14.0 * z, ..q }, 17.0 * z, ui.FACE_BOLD, plain, .Start)
-            .Back | .Next => { fill(mut v, q, hero.ink(t.default), 8.0 * z); line_of(mut v, if x.kind == .Back { "‹" } else { "›" }, q, 18.0 * z, ui.FACE_REGULAR, plain, .Center) }
+            .Title => line_of(mut v, "${i.text}  ${MONTHS[(m - 1).to_u64()]} $y", ui.Rect { x: q.x + 14.0 * z, w: q.w - 14.0 * z, ..q }, 17.0 * zf, title_face(i.look), plain, .Start)
+            .Back | .Next => { fill(mut v, q, hero.ink(t.default), 8.0 * z); line_of(mut v, if x.kind == .Back { "‹" } else { "›" }, q, 18.0 * z, ui.FACE_REGULAR, hero.ink(t.foreground), .Center) }
             .Day => {
                 let day = day_of(x.id) ?? 0
                 let (_, dm, d) = date_of(day)
                 edged(mut v, q, if day == today { hero.ink(t.accent).scale_alpha(0.12) } else { ui.Color.clear() }, 0.0, hero.ink(t.separator), 0.5)
-                line_of(mut v, "$d", ui.Rect { x: q.x + 6.0 * z, y: q.y + 2.0 * z, w: q.w - 12.0 * z, h: 17.0 * z }, 11.5 * z, if day == today { ui.FACE_BOLD } else { ui.FACE_REGULAR }, if day == today { hero.ink(t.accent) } else if dm == m { plain } else { faint.scale_alpha(0.5) }, .Start)
+                line_of(mut v, "$d", ui.Rect { x: q.x + 6.0 * z, y: q.y + 2.0 * zf, w: q.w - 12.0 * z, h: 17.0 * zf }, 11.5 * zf, if day == today { ui.FACE_BOLD } else { face }, if day == today { hero.ink(t.accent) } else if dm == m { plain } else { faint.scale_alpha(0.5) }, .Start)
+                // Each row of days begins with the number of its week.
+                if left > 0.0 && x.at.x < i.place.x + weeks_room(k, f) + 1.0 { line_of(mut v, "${week_number(day + if k.sunday_first { 1 } else { 0 })}", ui.Rect { x: r.x, y: q.y + 2.0 * zf, w: left - 4.0 * z, h: 17.0 * zf }, 10.0 * zf, ui.FACE_REGULAR, faint.scale_alpha(0.7), .End) }
             }
             _ => ()
         }
     }
-    v.stack("events", all_of()) { mut v => for x in parts { if x.kind == .Event { let q = c.rect(x.at); let e: view whiteboard.canvas.CalendarEvent = k.events[x.index]; fill(mut v, q, ink_of(e.color, hero.ink(t.accent), 0.9), 4.0 * z); line_of(mut v, e.title, ui.Rect { x: q.x + 5.0 * z, w: q.w - 8.0 * z, ..q }, 10.5 * z, ui.FACE_MEDIUM, ui.Color.from_rgb(0xffffff, 1.0), .Start) } } }
+    v.stack("events", all_of()) { mut v => for x in parts {
+        let q = c.rect(x.at)
+        if x.kind == .More { line_of(mut v, "+${x.index} more", ui.Rect { x: q.x + 5.0 * z, w: q.w - 8.0 * z, ..q }, 10.5 * zf, ui.FACE_MEDIUM, faint, .Start) }
+        if x.kind != .Event { continue }
+        let e: view whiteboard.canvas.CalendarEvent = k.events[x.index]
+        let ground = ink_of(e.color, hero.ink(t.accent), 0.9)
+        let on = picked && s.part == x.id
+        edged(mut v, q, ground, 4.0 * z, if on { plain } else { ui.Color.clear() }, if on { 2.0 } else { 0.0 })
+        line_of(mut v, if e.time == "" { e.title.clone() } else { "${e.time} ${e.title}" }, ui.Rect { x: q.x + 5.0 * z, w: q.w - 8.0 * z, ..q }, 11.0 * zf, if i.look.font == .Mono { ui.FACE_MONO } else { ui.FACE_MEDIUM }, if is_light(ground) { dark_ink() } else { ui.Color.from_rgb(0xffffff, 1.0) }, .Start)
+    } }
 }
 
 /// The end of a line: an arrow, a dot or a diamond, that looks away from `from_`.
@@ -354,11 +428,11 @@ pub fn connectors(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
             let l: view whiteboard.canvas.Connector = s.lines[n]
             if l.label == "" { continue }
             let p = c.to_window(halfway(r))
-            let size = std.f32.max(1.0, 13.0 * c.zoom.to_f32())
+            let size = std.f32.max(1.0, ((if l.font_size > 0.0 { l.font_size } else { 13.0 }) * c.zoom).to_f32())
             let w = v.measure_text(l.label, ui.Font.sized(size, ui.FACE_REGULAR)) + size
             let q = ui.Rect { x: p.x - w / 2.0, y: p.y - size * 0.8, w, h: size * 1.6 }
             fill(mut v, q, hero.ink(s.theme.background), size * 0.4)
-            line_of(mut v, l.label, q, size, ui.FACE_REGULAR, hero.ink(s.theme.foreground), .Center)
+            line_of(mut v, l.label, q, size, ui.FACE_REGULAR, ink_of(l.text_color, hero.ink(s.theme.foreground), 1.0), .Center)
         }
     }
 }

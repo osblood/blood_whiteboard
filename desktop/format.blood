@@ -1,0 +1,241 @@
+/// The panel of properties: how what is selected looks, and all that is in it.
+namespace whiteboard_app
+
+priv fn group_(mut v: ui.View<Msg>, key: str, title: str, t: hero.theme.Theme, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { gap: 9.0 }) { mut v => hero.text(mut v, "title", title, t, hero.Text { size: 13.0, face: ui.FACE_BOLD, width: .Fill }); body(mut v) }
+}
+
+/// What stands in a field: what is being typed, or what is kept.
+priv fn shown_in(s: State, slot: Slot) -> str { if s.draft is .Some(d) { if d.slot == slot { return d.text.clone() } }; slot_text(s, slot) }
+
+priv fn entry(s: State, slot: Slot, label: str, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let text = shown_in(s, slot)
+    let bad = s.draft is .Some(_) && wrong(slot, std.text.trim(text)) != ""
+    v.col("${slot}", ui.Box { gap: 4.0 }) { mut v => quiet(mut v, "label", label, t); hero.input(mut v, "field", label, text, t, hero.Input { size: .Sm, secondary: true, invalid: bad }) { move x => .FillIn { slot, text: move x } } }
+}
+
+priv fn number(s: State, slot: Slot, label: str, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.row("${slot}", ui.Box { gap: 3.0, align: .Center }) { mut v =>
+        hero.text(mut v, "label", label, t, hero.Text { size: 13.0, width: .Fill })
+        knob(mut v, "less", .Minus, "$label: less", false, t, .Nudge { slot, by: -1.0 })
+        hero.input(mut v, "field", label, shown_in(s, slot), t, hero.Input { size: .Sm, secondary: true, width: .Fixed(66.0) }) { move x => .FillIn { slot, text: move x } }
+        knob(mut v, "more", .Plus, "$label: more", false, t, .Nudge { slot, by: 1.0 })
+    }
+}
+
+/// One of a few: the chosen one is colored.
+priv fn picks(mut v: ui.View<Msg>, key: str, label: str, t: hero.theme.Theme, all: Vec<(str, bool, Msg)>) {
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        if label != "" { quiet(mut v, "label", label, t) }
+        v.row("all", ui.Box { gap: 4.0 }) { mut v =>
+            let wide = (288.0 - 4.0 * (all.len() - 1).to_f32()) / all.len().to_f32()
+            for (name, on, press) in all {
+                let spoken_ = if label == "" { name.clone() } else { "$label: $name" }
+                named(mut v, name, spoken_, wide, 30.0, ui.Style { bg: .Some(hero.ink(if on { t.soft(.Accent, false) } else { t.surface_secondary })), hover_bg: .Some(hero.ink(if on { t.soft(.Accent, true) } else { t.surface_hover() })), radius: 8.0 }, press.clone()) { mut v => hero.text(mut v, "name", name, t, hero.Text { size: 12.0, face: if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, color: if on { .Some(t.soft_foreground(.Accent)) } else { .None } }) }
+            }
+        }
+    }
+}
+
+priv fn colors(s: State, slot: Slot, label: str, papers: bool, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let now = slot_text(s, slot)
+    v.col("${slot}", ui.Box { gap: 5.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            hero.text(mut v, "label", label, t, hero.Text { size: 13.0, width: .Fill })
+            hero.input(mut v, "field", "$label, as #1a2b3c", shown_in(s, slot), t, hero.Input { size: .Sm, secondary: true, width: .Fixed(98.0) }) { move x => .FillIn { slot, text: move x } }
+        }
+        v.row("all", ui.Box { gap: 0.2 }) { mut v =>
+            let set: view [str; 10] = if papers { PAPERS } else { INKS }
+            for hex in set { swatch(mut v, "c$hex", "$hex", "$label $hex", hex == now, t, .PutIn { slot, text: hex.clone() }) }
+            swatch(mut v, "none", "", "$label: as it was", now == "", t, .PutIn { slot, text: "" })
+        }
+    }
+}
+
+priv fn flag(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: hero.theme.Theme, move press: Msg) { hero.switch(mut v, key, label, on, t, hero.Choice { size: .Sm }, move press) }
+
+priv fn do_(mut v: ui.View<Msg>, key: str, label: str, icon: hero.theme.IconName, danger: bool, t: hero.theme.Theme, move press: Msg) { hero.button(mut v, key, label, t, hero.Button { size: .Sm, variant: if danger { .DangerSoft } else { .Tertiary }, icon: .Some(icon) }, move press) }
+
+/// The Markdown of a card, node or event, as it reads, with the way to the large editor.
+priv fn notes(s: State, title: str, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let text = notes_of(s)
+    v.col("notes", ui.Box { gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { align: .Center }) { mut v => hero.text(mut v, "label", title, t, hero.Text { size: 13.0, width: .Fill }); do_(mut v, "write", if text == "" { "Write" } else { "Edit" }, .Pencil, false, t, .Notes) }
+        if text == "" { return }
+        let p = laid(mut v, blocks_of(text), 264.0, 13.0, ui.FACE_REGULAR, .Left)
+        let high = std.f32.min(p.h, 220.0)
+        v.stack("shown", ui.Box { h: .Fixed(high + 24.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 10.0, clip_children: true }) }) { mut v => paint_page(mut v, p, 12.0, 12.0, high + 24.0, hero.ink(t.foreground), hero.ink(t.link)) }
+        v.describe(ui.READ_ONLY, "Notes: ${plain_of(text)}")
+    }
+}
+
+/// A place earlier or later, a copy, and away with it.
+priv fn moves(mut v: ui.View<Msg>, t: hero.theme.Theme, what: str, sideways: bool, copy: bool) {
+    v.row("moves", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        knob(mut v, "earlier", if sideways { .ArrowLeft } else { .ArrowUp }, "Move the $what back", false, t, .Set { set: .PartStep { by: -1 } })
+        knob(mut v, "later", if sideways { .ArrowRight } else { .ArrowDown }, "Move the $what on", false, t, .Set { set: .PartStep { by: 1 } })
+        if copy { knob(mut v, "copy", .Copy, "Copy the $what", false, t, .Set { set: .PartCopy }) }
+        v.space()
+        knob(mut v, "drop", .Trash2, "Remove the $what", false, t, if what == "node" { .Do { act: .Delete } } else { .Set { set: .PartRemove } })
+    }
+}
+
+pub fn format(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    if s.sel.len() + s.sel_lines.len() == 0 { quiet(mut v, "none", "Select something on the board. Press a card, a node or an event to set that one.", t); return }
+    v.scroll("list", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0 } }) { mut v =>
+        if s.card() is .Some((n, c, d)) && s.items[n].kanban is .Some(k) { card_part(s, k, c, k.columns[c].cards[d], mut v) }
+        else if s.column() is .Some((n, c)) && s.items[n].kanban is .Some(k) { column_part(s, k.columns[c], mut v) }
+        else if s.event() is .Some(_) { event_part(s, mut v) }
+        else if s.node() is .Some((_, k)) { node_part(s, k, mut v) }
+        if s.one() is .Some(n) { inside_part(s, s.items[n], mut v) }
+        if s.first() is .Some(n) { look_part(s, s.items[n], mut v) }
+        if s.first_line() is .Some(n) { line_part(s, s.lines[n], mut v) }
+        if s.one() is .Some(n) {
+            group_(mut v, "place", "Place and size", t) { mut v =>
+                number(s, .X, "From the left", mut v)
+                number(s, .Y, "From the top", mut v)
+                number(s, .Wide, "Width", mut v)
+                number(s, .High, "Height", mut v)
+                if s.items[n].kind is .Sticky | .Text | .Shape | .Drawing | .Emoji | .Image { number(s, .Turn, "Turned, in degrees", mut v) }
+            }
+        }
+    }
+}
+
+priv fn card_part(s: State, k: whiteboard.canvas.Kanban, c: u64, d: whiteboard.canvas.KanbanCard, mut v: ui.View<Msg>) {
+    let t = s.theme
+    group_(mut v, "card", "This card", t) { mut v =>
+        entry(s, .CardName, "What has to be done", mut v)
+        flag(mut v, "done", "Done", d.done, t, .Set { set: .Done })
+        notes(s, "Description", mut v)
+        entry(s, .CardTags, "Tags, with a comma between them", mut v)
+        entry(s, .CardDay, "Deadline, as 2026-12-31", mut v)
+        picks(mut v, "due", "", t, [("Today", d.deadline == day_text(s.today()), .Set { set: .Due { days: 0 } }), ("Tomorrow", d.deadline == day_text(s.today() + 1), .Set { set: .Due { days: 1 } }), ("In a week", d.deadline == day_text(s.today() + 7), .Set { set: .Due { days: 7 } }), ("None", d.deadline == "", .Set { set: .NoDue })])
+        colors(s, .PartColor, "Card color", false, mut v)
+        v.col("columns", ui.Box { gap: 4.0 }) { mut v =>
+            quiet(mut v, "label", "In the column", t)
+            for i in 0..k.columns.len() { let x: view whiteboard.canvas.KanbanColumn = k.columns[i]; do_(mut v, x.id, if i == c { "✓ ${x.title}" } else { "To ${x.title}" }, if i == c { .CircleDot } else { .ArrowRight }, false, t, .Set { set: .CardTo { column: x.id.clone() } }) }
+        }
+        moves(mut v, t, "card", false, true)
+    }
+}
+
+priv fn column_part(s: State, c: whiteboard.canvas.KanbanColumn, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let _ = c
+    group_(mut v, "column", "This column", t) { mut v =>
+        entry(s, .ColumnName, "Name of the column", mut v)
+        number(s, .ColumnLimit, "Most cards, 0 is any", mut v)
+        colors(s, .PartColor, "Column color", false, mut v)
+        moves(mut v, t, "column", true, false)
+    }
+}
+
+priv fn event_part(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    group_(mut v, "event", "This event", t) { mut v =>
+        entry(s, .EventName, "What happens", mut v)
+        entry(s, .EventDay, "Day, as 2026-12-31", mut v)
+        entry(s, .EventTime, "Time, as 09:30; empty is all day", mut v)
+        colors(s, .PartColor, "Event color", false, mut v)
+        notes(s, "Notes", mut v)
+        v.row("moves", ui.Box { gap: 4.0 }) { mut v => knob(mut v, "copy", .Copy, "Copy the event", false, t, .Set { set: .PartCopy }); v.space(); knob(mut v, "drop", .Trash2, "Remove the event", false, t, .Set { set: .PartRemove }) }
+    }
+}
+
+priv fn node_part(s: State, k: u64, mut v: ui.View<Msg>) {
+    let t = s.theme
+    group_(mut v, "node", "This node", t) { mut v =>
+        entry(s, .NodeName, "The thought", mut v)
+        colors(s, .PartColor, "Node color", false, mut v)
+        notes(s, "Notes", mut v)
+        entry(s, .NodeLink, "Link of the node", mut v)
+        v.row("new", ui.Box { gap: 6.0 }) { mut v => do_(mut v, "daughter", "Daughter", .Plus, false, t, .Do { act: .Daughter }); if k > 0 { do_(mut v, "peer", "Peer", .Plus, false, t, .Do { act: .Peer }) } }
+        if k > 0 { moves(mut v, t, "node", false, false) }
+    }
+}
+
+/// What only this kind of item has.
+priv fn inside_part(s: State, i: whiteboard.canvas.Item, mut v: ui.View<Msg>) {
+    let t = s.theme
+    match i.kind {
+        .Kanban => if i.kanban is .Some(k) { group_(mut v, "kanban", "Kanban", t) { mut v =>
+            entry(s, .Title, "Title of the kanban", mut v)
+            flag(mut v, "compact", "Cards show only their title", k.compact, t, .Set { set: .Compact })
+            flag(mut v, "tinted", "Columns in their own color", k.tinted, t, .Set { set: .Tinted })
+            v.row("new", ui.Box { gap: 6.0 }) { mut v => do_(mut v, "card", "Add a card", .Plus, false, t, .Set { set: .AddCard }); do_(mut v, "column", "Add a column", .Columns2, false, t, .Set { set: .AddColumn }) }
+        } }
+        .Mindmap => if i.mindmap is .Some(m) { group_(mut v, "mindmap", "Mindmap", t) { mut v =>
+            picks(mut v, "way", "Grows", t, [("To the right", m.direction == .Right, .Set { set: .Way { to: .Right } }), ("Down", m.direction == .Down, .Set { set: .Way { to: .Down } })])
+            picks(mut v, "branches", "Branches", t, [("Curved", m.branches == .Curved, .Set { set: .Branches { to: .Curved } }), ("Straight", m.branches == .Straight, .Set { set: .Branches { to: .Straight } }), ("Elbow", m.branches == .Elbow, .Set { set: .Branches { to: .Elbow } })])
+            number(s, .NodeWide, "Width of a node", mut v)
+            number(s, .Spacing, "Room between, in %", mut v)
+            do_(mut v, "fold", "Fold or open all", .ChevronsUpDown, false, t, .Set { set: .FoldAll })
+        } }
+        .Calendar => if i.calendar is .Some(k) { group_(mut v, "calendar", "Calendar", t) { mut v =>
+            entry(s, .Title, "Title of the calendar", mut v)
+            picks(mut v, "view", "Shows", t, [("Month", k.r#view == .Month, .Set { set: .CalView { to: .Month } }), ("Week", k.r#view == .Week, .Set { set: .CalView { to: .Week } }), ("Day", k.r#view == .Day, .Set { set: .CalView { to: .Day } })])
+            v.row("go", ui.Box { gap: 4.0, align: .Center }) { mut v => knob(mut v, "back", .ChevronLeft, "Earlier", false, t, .Set { set: .CalStep { by: -1 } }); do_(mut v, "today", "Today", .CalendarDays, false, t, .Set { set: .Today }); knob(mut v, "on", .ChevronRight, "Later", false, t, .Set { set: .CalStep { by: 1 } }); v.space(); do_(mut v, "event", "Event", .Plus, false, t, .Set { set: .AddEvent }) }
+            flag(mut v, "sunday", "A week begins on Sunday", k.sunday_first, t, .Set { set: .Sunday })
+            flag(mut v, "weekends", "Without weekends", k.weekends_hidden, t, .Set { set: .Weekends })
+            flag(mut v, "weeks", "Numbers of the weeks", k.week_numbers, t, .Set { set: .Weeks })
+        } }
+        .Frame => group_(mut v, "frame", "Frame", t) { mut v =>
+            entry(s, .Title, "Title of the frame", mut v)
+            let all = s.slides()
+            let me = s.one() ?? 0
+            if (all.find_index() { x => x == me }) is .Some(n) { v.row("order", ui.Box { gap: 4.0, align: .Center }) { mut v => hero.text(mut v, "n", "Slide ${n + 1} of ${all.len()}", t, hero.Text { size: 13.0, width: .Fill }); knob(mut v, "earlier", .ArrowUp, "Slide earlier", false, t, .Set { set: .SlideStep { by: -1 } }); knob(mut v, "later", .ArrowDown, "Slide later", false, t, .Set { set: .SlideStep { by: 1 } }) } }
+        }
+        .Webpage => group_(mut v, "webpage", "Web page", t) { mut v => entry(s, .Title, "Name of the page", mut v); entry(s, .Link, "Address, as https://…", mut v) }
+        .Sticky | .Text | .Shape | .Document => group_(mut v, "words", "Text", t) { mut v => do_(mut v, "large", "Write large, with a preview", .Maximize2, false, t, .Do { act: .EditLarge }) }
+        _ => ()
+    }
+}
+
+/// Do these letters have a weight, a side, a paper and an edge?
+priv fn look_part(s: State, i: whiteboard.canvas.Item, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let k = i.kind
+    let l: view whiteboard.canvas.Look = i.look
+    if !(k is .Drawing | .Image | .Emoji) {
+        group_(mut v, "letters", "Letters", t) { mut v =>
+            number(s, .Size, "Font size", mut v)
+            picks(mut v, "font", "Font", t, [("Plain", l.font != .Mono, .Set { set: .Font { to: .Sans } }), ("Typewriter", l.font == .Mono, .Set { set: .Font { to: .Mono } }), ("Bold", l.bold, .Set { set: .Bold })])
+            if k is .Sticky | .Text | .Shape | .Document { picks(mut v, "align", "Side", t, [("Left", l.align == .Left, .Set { set: .Align { to: .Left } }), ("Middle", l.align == .Center, .Set { set: .Align { to: .Center } }), ("Right", l.align == .Right, .Set { set: .Align { to: .Right } })]) }
+            if k is .Sticky | .Shape { picks(mut v, "valign", "Height", t, [("Top", l.valign == .Top, .Set { set: .Valign { to: .Top } }), ("Middle", l.valign == .Middle, .Set { set: .Valign { to: .Middle } }), ("Bottom", l.valign == .Bottom, .Set { set: .Valign { to: .Bottom } })]) }
+            colors(s, .Ink, "Text color", false, mut v)
+        }
+    }
+    group_(mut v, "paper", "Colors and lines", t) { mut v =>
+        if !(k is .Drawing | .Image | .Emoji | .Mindmap) { colors(s, .Fill, "Background", true, mut v) }
+        if k is .Shape | .Drawing | .Kanban | .Calendar | .Document | .Frame | .Webpage { colors(s, .Edge, "Line color", false, mut v) }
+        if k is .Shape | .Drawing | .Kanban | .Calendar | .Document | .Frame { number(s, .Thick, "Line width", mut v) }
+        if k == .Shape { dashes(mut v, l.dash, t) }
+        number(s, .Opacity, "Opacity, in %", mut v)
+    }
+}
+
+priv fn dashes(mut v: ui.View<Msg>, d: whiteboard.canvas.LineDash, t: hero.theme.Theme) { picks(mut v, "dash", "Line", t, [("Solid", d == .Solid, .Set { set: .Dash { to: .Solid } }), ("Dashed", d == .Dashed, .Set { set: .Dash { to: .Dashed } }), ("Dotted", d == .Dotted, .Set { set: .Dash { to: .Dotted } })]) }
+
+priv fn line_part(s: State, l: whiteboard.canvas.Connector, mut v: ui.View<Msg>) {
+    let t = s.theme
+    group_(mut v, "line", "Connector", t) { mut v =>
+        picks(mut v, "route", "Way", t, [("Straight", l.route == .Straight, .Set { set: .Route { to: .Straight } }), ("Curved", l.route == .Curved, .Set { set: .Route { to: .Curved } }), ("Elbow", l.route == .Elbow, .Set { set: .Route { to: .Elbow } })])
+        if s.sel.len() == 0 { colors(s, .Edge, "Line color", false, mut v); number(s, .Thick, "Line width", mut v) }
+        dashes(mut v, l.dash, t)
+        ends(mut v, "start", "Start", true, l.r#from.cap, t)
+        ends(mut v, "end", "End", false, l.to.cap, t)
+        entry(s, .LineLabel, "Label", mut v)
+        number(s, .LineSize, "Font size of the label", mut v)
+        colors(s, .LineInk, "Label color", false, mut v)
+    }
+}
+
+priv fn ends(mut v: ui.View<Msg>, key: str, label: str, first: bool, c: whiteboard.canvas.LineEnd, t: hero.theme.Theme) {
+    picks(mut v, key, label, t, [("None", c == .None, .Set { set: .Cap { first, to: .None } }), ("Arrow", c == .Arrow, .Set { set: .Cap { first, to: .Arrow } }), ("Full", c == .Triangle, .Set { set: .Cap { first, to: .Triangle } }), ("Dot", c == .Circle, .Set { set: .Cap { first, to: .Circle } }), ("Diamond", c == .Diamond, .Set { set: .Cap { first, to: .Diamond } })])
+}

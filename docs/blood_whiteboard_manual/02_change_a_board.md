@@ -16,6 +16,20 @@ Fields that must be there and say nothing here, such as `look` and `z`, are left
 An edit names only what changes. A content, such as `kanban`, is replaced whole; to change one card, use `card_put`,
 so two people can each move their own card.
 
+## How it looks
+
+`look` is the same for all kinds. In a kanban, mindmap, calendar, frame and webpage `font_size` makes all words larger
+or smaller; 16 is normal. The rest is in the content itself:
+
+| Content | Fields |
+|---|---|
+| `kanban` | `compact`, `tinted`; a column has `color` and `limit`, a card `color`, `tags`, `deadline`, `notes` |
+| `mindmap` | `direction`, `branches`, `node_width`, `spacing`; a node has `color`, `notes`, `link` |
+| `calendar` | `view`, `sunday_first`, `weekends_hidden`, `week_numbers`; an event has `color`, `time`, `notes` |
+| connector | `route`, `dash`, `stroke`, `stroke_width`, `font_size`, `text_color` |
+
+`node_width`, `spacing` and the `font_size` of a connector are 0 for the normal size.
+
 ## A sid is of its kind
 
 An item and a connector can have the same sid. So each list is for one of the two: `remove_items` and

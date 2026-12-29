@@ -10,7 +10,19 @@ priv const TICK_MS: i64 = 600
 priv const UNDO_STEPS: u64 = 200
 
 pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    // What is typed in the panel is kept as soon as one does something else.
+    if s.draft is .Some(d) {
+        let on = match msg { .Tick { .. } | .Dismiss { .. } | .NotFilled | .FilledIn => true, .FillIn { slot, .. } => slot == d.slot, .Point { event } => !(event.kind is .Down { .. } | .Key { .. }), _ => false }
+        if !on { filled(mut s, mut cmds)? }
+    }
     match msg {
+        .Set { set } => set_on(mut s, set)?
+        .FillIn { slot, text } => s.draft = .Some(Draft { slot, text: text.clone() })
+        .FilledIn => filled(mut s, mut cmds)?
+        .NotFilled => s.draft = .None
+        .PutIn { slot, text } => put_slot(mut s, slot, text)?
+        .Nudge { slot, by } => { let x = std.num.parse_f64(slot_text(s, slot)) ?? 0.0; put_slot(mut s, slot, number_text(x + by * step_of(slot)))? }
+        .Notes => write_notes(mut s)
         .Reload => refresh(mut s)?
         .Tick { turn } => if turn == s.turn && s.page == .Board { cmds.after(std.time.millis(TICK_MS), .Tick { turn }); listen(mut s)? }
         .Shade => prefer(mut s, whiteboard.users.PreferencesEdit { dark: .Some(!s.theme.is_dark()) })?
@@ -58,7 +70,7 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
         .WriteLine { text } => if s.writing.take() is .Some(w) { w.line = text.clone(); s.writing = .Some(move w) }
         .Written => written(mut s)?
         .Restyle { how } => if s.writing.take() is .Some(w) { restyle(mut w.area, how); s.writing = .Some(move w) }
-        .Large => if s.writing.take() is .Some(w) { w.large = !w.large; s.writing = .Some(move w) }
+        .Large => if s.writing.take() is .Some(w) { w.large = !w.large || w.field == .Notes; s.writing = .Some(move w) }
         .WrittenThen { act } => { written(mut s)?; act_on(mut s, act, mut cmds)? }
         .Unwritten => s.writing = .None
         .Rename => if s.board is .Some(b) { let name = b.name.clone(); s.writing = .Some(Writing { sid: "", field: .Name, area: hero.TextAreaState.new(""), line: move name, at: Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }) }
@@ -89,8 +101,11 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
     }
     // The tick that hears from the others comes while one types: it leaves the focus where it is.
     if s.page != .Board || s.settings || msg is .Tick | .Dismiss { .. } { return }
+    // The hand that passes over the board does not take the keys from a field.
+    if msg is .FillIn { .. } { return }
+    if msg is .Point { event } { if s.writing is .None && event.kind is .Move | .Wheel { .. } | .Up { .. } | .Cancel | .KeyUp { .. } { return } }
     let to = board_id()
-    if s.writing is .Some(w) { to = if w.field == .Text { if w.large { large_id() } else { area_id() } } else if w.field == .Name { name_id() } else { line_id() } }
+    if s.writing is .Some(w) { to = if w.field is .Text | .Notes { if w.large { large_id() } else { area_id() } } else if w.field == .Name { name_id() } else { line_id() } }
     else if msg is .Say { .. } | .Said || (s.panel == .Comments && (msg is .Show { .. } || s.say_at is .Some(_))) { to = say_id() }
     cmds.focus(to)
 }
@@ -139,7 +154,7 @@ priv fn refresh(mut s: State) needs { All } fails { rpcbin.Fault } {
 priv fn enter(mut s: State, sid: str, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
     s.tool = .Select
     s.board = .Some(whiteboard.board.BoardApi.board_open(sid)?)
-    s.sel = []; s.sel_lines = []; s.part = ""; s.undo = []; s.redo = []; s.writing = .None; s.grip = .None; s.pop = .None; s.menu = .None; s.panel = .None; s.slide = .None; s.say_at = .None; s.before = []; s.before_lines = []
+    s.sel = []; s.sel_lines = []; s.part = ""; s.undo = []; s.redo = []; s.writing = .None; s.draft = .None; s.grip = .None; s.pop = .None; s.menu = .None; s.panel = .None; s.slide = .None; s.say_at = .None; s.before = []; s.before_lines = []
     s.tool = .Select
     s.fit = true
     load(mut s, sid)?
@@ -234,7 +249,7 @@ pub fn settle(mut s: State) needs { whiteboard.canvas.CanvasApi } fails { rpcbin
     let items = std.mem.take(mut s.before)
     let lines = std.mem.take(mut s.before_lines)
     let c = whiteboard.canvas.Change { board_sid: "" }
-    for b in items { if s.item_at(sid_of(b.sid)) is .Some(k) { if item_edit(b, s.items[k]) is .Some(e) { c.edit_items.push(e.clone()) } } }
+    for b in items { if s.item_at(sid_of(b.sid)) is .Some(k) { if b.kanban is .Some(_) && (!same_content(b, s.items[k]) || b.look.font_size != s.items[k].look.font_size) { grown_to_cards(mut s.items[k]) }; if item_edit(b, s.items[k]) is .Some(e) { c.edit_items.push(e.clone()) } } }
     for b in lines { if s.line_at(sid_of(b.sid)) is .Some(k) { if line_edit(b, s.lines[k]) is .Some(e) { c.edit_connectors.push(e.clone()) } } }
     if is_nothing(c) { return }
     match move try commit(mut s, move c, items, lines) { .Ok(_) => (), .Err(e) => { take_in(mut s.items, mut s.lines, items, lines); fail e.clone() } }
@@ -330,7 +345,7 @@ pub fn write_label(mut s: State, n: u64) {
 /// Closes the field and keeps what was typed.
 pub fn written(mut s: State) needs { All } fails { rpcbin.Fault } {
     let .Some(w) = s.writing.take() else { return }
-    let text = if w.field == .Text { w.area.value().to_owned() } else { std.text.trim(w.line) }
+    let text = if w.field is .Text | .Notes { w.area.value().to_owned() } else { std.text.trim(w.line) }
     if w.field == .Name {
         if text != "" { s.board = .Some(whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: s.board_sid(), name: .Some(text) })?) }
         return
@@ -373,6 +388,7 @@ pub fn set_text(mut i: whiteboard.canvas.Item, field: Field, part: str, text: st
             else { for e in 0..c.events.len() { if c.events[e].id == part { c.events[e].title = text.clone() } }; c.events.retain { e => e.title != "" } }
             i.calendar = .Some(move c)
         }
+        .Notes => { with_card(mut i, part) { c => c.notes = text.clone() }; with_event(mut i, part) { c => c.notes = text.clone() }; with_thought(mut i, part) { c => c.notes = text.clone() } }
         _ => ()
     }
 }

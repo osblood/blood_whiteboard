@@ -17,6 +17,21 @@ make app-test    # the main work, in windows off the screen, on the real service
 - **Moving around**: scroll to move, pinch or ⌘ with scroll to zoom where the pointer is. The settings turn the direction around, or let scrolling zoom.
 - **Text is Markdown**, on notes, shapes, texts and documents: titles, lists, tasks, quotes, code, tables, links. A bar and keys for all of it; ⌘⇧↵ opens it large with the preview beside it.
 - **A mindmap by keys**: ⇥ a daughter, ↵ a peer, ⇧↵ one above, ⇧⇥ a level out, ⌘↑ ⌘↓ to move, arrows to go around, letters to rename. The selected node shows a plus for each and the keys at the bottom.
+- **Properties** (⌘I): how what is selected looks, and all that is in it. Press a card, column, node or event to set that one.
+
+  | Of | What one can set |
+  |---|---|
+  | every item with words | font size, plain, typewriter or bold, text color; its side and height where it has them |
+  | every item | background, line color and width, opacity, place and size, as far as its kind has them |
+  | kanban | title, only titles on cards, columns in their own color |
+  | column | name, most cards, color, place |
+  | card | title, description in Markdown, tags, deadline, color, done, column, place |
+  | mindmap | direction, curved, straight or elbow branches, width of a node, room between, fold all |
+  | node | text, color, notes in Markdown, link |
+  | calendar | title, month, week or day, first day, weekends, numbers of the weeks |
+  | event | title, day, time, color, notes in Markdown |
+  | connector | way, line, both ends, label with its size and color |
+  | frame, web page | title, slide order; name and address |
 - **Together**: the pointers and selections of others, comments, reactions, votes, a timer, links to share.
 - **Versions**, a small map, slides (each frame is one), export to `~/Downloads`, light and dark.
 
@@ -34,6 +49,7 @@ The `?` at the bottom right lists the keys.
 | `geometry.blood`, `parts.blood` | Places, lines, snapping; what is inside a kanban, mindmap or calendar |
 | `paint.blood`, `board.blood`, `home.blood`, `look.blood` | What one sees |
 | `markdown.blood`, `write.blood` | Markdown read, placed and painted; the fields one types in, settings, help at a mindmap |
+| `format.blood`, `change.blood` | the panel of properties: how it looks, and what it does |
 | `templates.blood` | What a new board begins with |
 
 ## Not there yet

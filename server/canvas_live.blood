@@ -161,6 +161,8 @@ priv fn edited_connector(x: Connector, e: ConnectorEdit) -> Connector {
     if e.label is .Some(v) { c.label = v.clone() }
     if e.stroke is .Some(v) { c.stroke = v.clone() }
     if e.stroke_width is .Some(v) { c.stroke_width = v }
+    if e.font_size is .Some(v) { c.font_size = v }
+    if e.text_color is .Some(v) { c.text_color = v.clone() }
     if e.dash is .Some(v) { c.dash = v }
     if e.z is .Some(v) { c.z = v }
     c

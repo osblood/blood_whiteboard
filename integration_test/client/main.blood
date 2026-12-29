@@ -153,7 +153,8 @@ priv fn rest() needs { All } fails { rpcbin.Fault } {
     let .Some(kanban) = k.kanban else { fail wrong("no kanban") }
     must(kanban.columns.len() == 4, "no new column")?
     let _ = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: sid_of(made.items[0].sid), id: kanban.columns[3].id.clone() })?
-    let day = whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: sid_of(made.items[1].sid), event: whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "e", color: "" } })?
+    let day = whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: sid_of(made.items[1].sid), event: whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "e", time: "20:30", notes: "**bring** cake", color: "" } })?
+    if day.calendar is .Some(c) { must((c.events.any() { e => e.time == "20:30" && e.notes == "**bring** cake" }), "an event keeps its time and notes")? }
     must(day.calendar is .Some(_), "no calendar")?
     let said_it = whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: "", parent_sid: "", text: "test_" })?
     must(whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: sid_of(said_it.sid), resolved: .Some(true) })?.resolved, "not resolved")?

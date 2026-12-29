@@ -37,7 +37,7 @@ pub fn new_mindmap(a: Area) -> whiteboard.canvas.Item {
 
 /// A mindmap is as large as what is in it.
 pub fn grown_to_fit(mut i: whiteboard.canvas.Item, scale: f64) {
-    if i.mindmap is .Some(m) { let (_, w, h) = mind_layout(m); i.place.width = w * scale; i.place.height = h * scale }
+    if i.mindmap is .Some(m) { let (_, w, h) = mind_layout(m, factor(i.look)); i.place.width = w * scale; i.place.height = h * scale }
 }
 
 pub fn new_calendar(a: Area, today: i64) -> whiteboard.canvas.Item {

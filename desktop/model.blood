@@ -4,7 +4,7 @@ namespace whiteboard_app
 @derive(Copy, Eq) pub enum Page { Home, Board }
 @derive(Copy, Eq) pub enum Shelf { Recent, Starred, Templates, Trash }
 @derive(Copy, Eq) pub enum Tool { Select, Hand, Sticky, Text, Shape, Line, Pen, Marker, Eraser, Frame, Comment, Emoji, Mindmap, Kanban, Calendar, Document }
-@derive(Copy, Eq) pub enum Panel { None, Comments, Versions, Share, Help }
+@derive(Copy, Eq) pub enum Panel { None, Comments, Versions, Share, Help, Format }
 /// The small windows of the toolbars.
 @derive(Copy, Eq) pub enum Pop { None, Shapes, Emoji, Fill, Edge, Ink, More, Timer, Vote, Color }
 
@@ -12,11 +12,11 @@ namespace whiteboard_app
     Undo, Redo, Copy, Cut, Paste, Duplicate, Delete, SelectAll, Front, Back, Group, Ungroup, Lock,
     Left, Center, Right, Top, Middle, Bottom, SpreadX, SpreadY,
     Larger, Smaller, Bold, WordsLeft, WordsCenter, WordsRight, Dash, Thicker, Thinner, Fainter,
-    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, EditLarge, Daughter, Peer, PeerAbove, Outward, Earlier, Later, Fold, Slide, Direction, View, Export, Star, Minimap, Grid,
+    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, EditLarge, Daughter, Peer, PeerAbove, Outward, Earlier, Later, Fold, Slide, Direction, View, Export, Star, Minimap, Grid, Format,
 }
 
 /// What a text that is typed belongs to.
-@derive(Copy, Eq) pub enum Field { Text, Name, Title, Column, Card, Node, Event, Label }
+@derive(Copy, Eq) pub enum Field { Text, Name, Title, Column, Card, Node, Event, Label, Notes }
 
 pub enum Msg {
     Reload
@@ -57,6 +57,15 @@ pub enum Msg {
     /// Keeps the words of a node, and makes the next one.
     WrittenThen { act: Act }
     Unwritten
+    // The panel of properties
+    Set { set: Set }
+    FillIn { slot: Slot, text: str }
+    FilledIn
+    NotFilled
+    PutIn { slot: Slot, text: str }
+    /// So many steps more or less.
+    Nudge { slot: Slot, by: f64 }
+    Notes
     Rename
     // Together
     Show { panel: Panel }
@@ -152,6 +161,7 @@ pub struct State {
     pub before_lines: Vec<whiteboard.canvas.Connector> = []
     pub snap: Snap = Snap {}
     pub writing: Option<Writing> = .None
+    pub draft: Option<Draft> = .None
     pub undo: Vec<whiteboard.canvas.Change> = []
     pub redo: Vec<whiteboard.canvas.Change> = []
     pub clip: Vec<whiteboard.canvas.Item> = []

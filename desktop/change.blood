@@ -1,0 +1,292 @@
+/// What the panel of properties does: every setting of what is selected, or of the card, column, node or event in it.
+namespace whiteboard_app
+
+/// A choice or a step.
+pub enum Set {
+    Font { to: whiteboard.canvas.FontKind }
+    Bold
+    Align { to: whiteboard.canvas.HorizontalAlign }
+    Valign { to: whiteboard.canvas.VerticalAlign }
+    Dash { to: whiteboard.canvas.LineDash }
+    Route { to: whiteboard.canvas.LineRoute }
+    Cap { first: bool, to: whiteboard.canvas.LineEnd }
+    Way { to: whiteboard.canvas.MindmapDirection }
+    Branches { to: whiteboard.canvas.BranchLine }
+    FoldAll
+    CalView { to: whiteboard.canvas.CalendarView }
+    CalStep { by: i64 }
+    Today
+    Sunday
+    Weekends
+    Weeks
+    Compact
+    Tinted
+    AddColumn
+    AddCard
+    AddEvent
+    SlideStep { by: i64 }
+    Done
+    Due { days: i64 }
+    NoDue
+    CardTo { column: str }
+    PartStep { by: i64 }
+    PartCopy
+    PartRemove
+}
+
+/// A field one types in, or a color.
+@derive(Copy, Eq, Show) pub enum Slot {
+    Title, Link, Size, X, Y, Wide, High, Turn, Opacity, Thick, Fill, Edge, Ink,
+    ColumnName, ColumnLimit, CardName, CardDay, CardTags, NodeName, NodeLink, NodeWide, Spacing, EventName, EventDay, EventTime, LineLabel, LineSize, LineInk, PartColor,
+}
+
+/// A field that is being typed in, before it is kept.
+pub struct Draft { pub slot: Slot, pub text: str }
+
+// ── what is selected ────────────────────────────────────────────────────────
+
+pub fn State.card(s: State) -> Option<(u64, u64, u64)> {
+    let n = s.one()?
+    let k = s.items[n].kanban.clone()?
+    for c in 0..k.columns.len() { for d in 0..k.columns[c].cards.len() { if k.columns[c].cards[d].id == s.part { return .Some((n, c, d)) } } }
+    .None
+}
+pub fn State.column(s: State) -> Option<(u64, u64)> { let n = s.one()?; let k = s.items[n].kanban.clone()?; let i = k.columns.find_index() { c => c.id == s.part }?; .Some((n, i)) }
+pub fn State.event(s: State) -> Option<(u64, u64)> { let n = s.one()?; let k = s.items[n].calendar.clone()?; let i = k.events.find_index() { e => e.id == s.part }?; .Some((n, i)) }
+
+/// The first of what is selected: its values are the ones that are shown.
+pub fn State.first(s: State) -> Option<u64> { s.items.find_index() { i => s.sel.contains(sid_of(i.sid)) } }
+pub fn State.first_line(s: State) -> Option<u64> { if s.sel_lines.len() == 0 { .None } else { s.line_at(s.sel_lines[0]) } }
+
+pub fn with_column(mut i: whiteboard.canvas.Item, id: str, how: (mut whiteboard.canvas.KanbanColumn) -> ()) { if i.kanban.take() is .Some(k) { for c in 0..k.columns.len() { if k.columns[c].id == id { how(mut k.columns[c]) } }; i.kanban = .Some(move k) } }
+pub fn with_card(mut i: whiteboard.canvas.Item, id: str, how: (mut whiteboard.canvas.KanbanCard) -> ()) { if i.kanban.take() is .Some(k) { for c in 0..k.columns.len() { for d in 0..k.columns[c].cards.len() { if k.columns[c].cards[d].id == id { how(mut k.columns[c].cards[d]) } } }; i.kanban = .Some(move k) } }
+pub fn with_event(mut i: whiteboard.canvas.Item, id: str, how: (mut whiteboard.canvas.CalendarEvent) -> ()) { if i.calendar.take() is .Some(k) { for e in 0..k.events.len() { if k.events[e].id == id { how(mut k.events[e]) } }; i.calendar = .Some(move k) } }
+pub fn with_thought(mut i: whiteboard.canvas.Item, id: str, how: (mut whiteboard.canvas.MindmapNode) -> ()) { if i.mindmap.take() is .Some(k) { for e in 0..k.nodes.len() { if k.nodes[e].id == id { how(mut k.nodes[e]) } }; i.mindmap = .Some(move k) } }
+priv fn with_kanban(mut i: whiteboard.canvas.Item, how: (mut whiteboard.canvas.Kanban) -> ()) { if i.kanban.take() is .Some(k) { how(mut k); i.kanban = .Some(move k) } }
+priv fn with_calendar(mut i: whiteboard.canvas.Item, how: (mut whiteboard.canvas.Calendar) -> ()) { if i.calendar.take() is .Some(k) { how(mut k); i.calendar = .Some(move k) } }
+
+/// Changes how a mindmap looks. Its nodes stay as large on the board as they are.
+pub fn remapped(mut i: whiteboard.canvas.Item, how: (mut whiteboard.canvas.Item) -> ()) {
+    let k = if i.mindmap is .Some(m) { mind_scale(m, area_of(i.place), factor(i.look)) } else { 1.0 }
+    how(mut i)
+    grown_to_fit(mut i, k)
+}
+priv fn with_map(mut i: whiteboard.canvas.Item, how: (mut whiteboard.canvas.Mindmap) -> ()) { remapped(mut i) { x => if x.mindmap.take() is .Some(m) { how(mut m); x.mindmap = .Some(move m) } } }
+
+/// Words of another size: what holds them grows along.
+pub fn resized(mut i: whiteboard.canvas.Item, to: f64) {
+    let size = std.f64.max(6.0, std.f64.min(200.0, to))
+    remapped(mut i) { x => x.look.font_size = size }
+    if i.kind == .Text { i.place.height = std.f64.max(24.0, high_of(i.text, i.place.width, size)) }
+}
+
+/// A kanban is at least as high as its cards.
+pub fn grown_to_cards(mut i: whiteboard.canvas.Item) { if i.kanban is .Some(k) { i.place.height = std.f64.max(i.place.height, kanban_height(k, i.place.width, factor(i.look))) } }
+
+// ── fields ──────────────────────────────────────────────────────────────────
+
+/// A number as one writes it: without decimals that say nothing.
+pub fn number_text(x: f64) -> str {
+    let n = std.f64.floor(x * 10.0 + 0.5).to_i64()
+    if n % 10 == 0 { "${n / 10}" } else { let a = if n < 0 { 0 - n } else { n }; "${if n < 0 { "-" } else { "" }}${a / 10}.${a % 10}" }
+}
+
+pub fn slot_text(s: State, slot: Slot) -> str {
+    if slot is .LineLabel | .LineSize | .LineInk || (s.sel.len() == 0 && slot is .Edge | .Thick) {
+        let .Some(n) = s.first_line() else { return "" }
+        let l: view whiteboard.canvas.Connector = s.lines[n]
+        return match slot { .LineLabel => l.label.clone(), .LineSize => number_text(if l.font_size > 0.0 { l.font_size } else { 13.0 }), .LineInk => l.text_color.clone(), .Edge => l.stroke.clone(), _ => number_text(l.stroke_width) }
+    }
+    let .Some(n) = s.first() else { return "" }
+    let i: view whiteboard.canvas.Item = s.items[n]
+    match slot {
+        .Title => i.text.clone(), .Link => i.link.clone(), .Size => number_text(if i.look.font_size > 0.0 { i.look.font_size } else { 16.0 })
+        .X => number_text(i.place.x), .Y => number_text(i.place.y), .Wide => number_text(i.place.width), .High => number_text(i.place.height), .Turn => number_text(i.place.rotation)
+        .Opacity => number_text(i.look.opacity * 100.0), .Thick => number_text(i.look.stroke_width), .Fill => i.look.fill.clone(), .Edge => i.look.stroke.clone(), .Ink => i.look.text_color.clone()
+        .NodeWide => if i.mindmap is .Some(m) { number_text(if m.node_width > 0.0 { m.node_width } else { NODE_W }) } else { "" }
+        .Spacing => if i.mindmap is .Some(m) { number_text((if m.spacing > 0.0 { m.spacing } else { 1.0 }) * 100.0) } else { "" }
+        .ColumnName | .ColumnLimit => if s.column() is .Some((_, c)) && i.kanban is .Some(k) { if slot == .ColumnName { k.columns[c].title.clone() } else { "${k.columns[c].limit}" } } else { "" }
+        .CardName | .CardDay | .CardTags => if s.card() is .Some((_, c, d)) && i.kanban is .Some(k) { let x: view whiteboard.canvas.KanbanCard = k.columns[c].cards[d]; match slot { .CardName => x.title.clone(), .CardDay => x.deadline.clone(), _ => std.text.join([y.clone() for y in x.tags], ", ") } } else { "" }
+        .NodeName | .NodeLink => if s.node() is .Some((_, k)) && i.mindmap is .Some(m) { if slot == .NodeName { m.nodes[k].text.clone() } else { m.nodes[k].link.clone() } } else { "" }
+        .EventName | .EventDay | .EventTime => if s.event() is .Some((_, e)) && i.calendar is .Some(k) { match slot { .EventName => k.events[e].title.clone(), .EventDay => k.events[e].date.clone(), _ => k.events[e].time.clone() } } else { "" }
+        .PartColor => {
+            if s.card() is .Some((_, c, d)) && i.kanban is .Some(k) { return k.columns[c].cards[d].color.clone() }
+            if s.column() is .Some((_, c)) && i.kanban is .Some(k) { return k.columns[c].color.clone() }
+            if s.event() is .Some((_, e)) && i.calendar is .Some(k) { return k.events[e].color.clone() }
+            if s.node() is .Some((_, k)) && i.mindmap is .Some(m) { return m.nodes[k].color.clone() }
+            ""
+        }
+        _ => ""
+    }
+}
+
+/// The step of the buttons beside a number.
+pub fn step_of(slot: Slot) -> f64 { match slot { .X | .Y | .Wide | .High | .Opacity | .NodeWide | .Spacing => 10.0, .Turn => 15.0, _ => 1.0 } }
+
+/// What keeps a field from being kept, or nothing.
+pub fn wrong(slot: Slot, text: str) -> str {
+    match slot {
+        .Size | .X | .Y | .Wide | .High | .Turn | .Opacity | .Thick | .NodeWide | .Spacing | .LineSize | .ColumnLimit => if (try std.num.parse_f64(text)).ok() is .None { "`$text` is not a number" } else { "" }
+        .Fill | .Edge | .Ink | .LineInk | .PartColor => if text == "" || (text.len() == 7 && text.starts_with("#") && ink_of(text, ui.Color.clear(), 1.0).a > 0.0) { "" } else { "A color is like #1a2b3c" }
+        .CardDay | .EventDay => if (text == "" && slot == .CardDay) || day_of(text) is .Some(_) { "" } else { "A day is like 2026-12-31" }
+        .EventTime => if text == "" || is_time(text) { "" } else { "A time is like 09:30" }
+        .ColumnName | .CardName | .NodeName | .EventName => if text == "" { "It has to have a name" } else { "" }
+        _ => ""
+    }
+}
+
+pub fn is_time(x: str) -> bool { let p = x.split(":"); x.len() == 5 && p.len() == 2 && p[0].len() == 2 && (std.num.parse_i64(p[0]) ?? 99) >= 0 && (std.num.parse_i64(p[0]) ?? 99) < 24 && (std.num.parse_i64(p[1]) ?? 99) >= 0 && (std.num.parse_i64(p[1]) ?? 99) < 60 }
+
+priv fn held(x: f64, lo: f64, hi: f64) -> f64 { std.f64.max(lo, std.f64.min(hi, x)) }
+
+pub fn put_slot(mut s: State, slot: Slot, raw: str) needs { All } fails { rpcbin.Fault } {
+    let text = std.text.trim(raw)
+    let x = std.num.parse_f64(text) ?? 0.0
+    let part = s.part.clone()
+    if s.sel_lines.len() > 0 && slot is .LineLabel | .LineSize | .LineInk | .Edge | .Thick {
+        change_lines(mut s) { l => match slot { .LineLabel => l.label = text.clone(), .LineSize => l.font_size = held(x, 6.0, 200.0), .LineInk => l.text_color = text.clone(), .Edge => l.stroke = text.clone(), _ => l.stroke_width = held(x, 1.0, 40.0) } }?
+    }
+    if s.sel.len() == 0 { return }
+    change_selected(mut s) { i => match slot {
+        .Title => i.text = text.clone()
+        .Link => i.link = text.clone()
+        .Size => resized(mut i, x)
+        .X => i.place.x = held(x, -1000000.0, 1000000.0)
+        .Y => i.place.y = held(x, -1000000.0, 1000000.0)
+        // A mindmap keeps its form.
+        .Wide => { let w = held(x, 10.0, 100000.0); if i.kind == .Mindmap && i.place.width > 0.0 { i.place.height *= w / i.place.width }; i.place.width = w }
+        .High => { let h = held(x, 10.0, 100000.0); if i.kind == .Mindmap && i.place.height > 0.0 { i.place.width *= h / i.place.height }; i.place.height = h }
+        .Turn => i.place.rotation = held(x, -3600.0, 3600.0) % 360.0
+        .Opacity => i.look.opacity = held(x, 10.0, 100.0) / 100.0
+        .Thick => i.look.stroke_width = held(x, 0.0, 40.0)
+        .Fill => i.look.fill = text.clone()
+        .Edge => i.look.stroke = text.clone()
+        .Ink => i.look.text_color = text.clone()
+        .NodeWide => with_map(mut i) { m => m.node_width = held(x, 60.0, 600.0) }
+        .Spacing => with_map(mut i) { m => m.spacing = held(x, 30.0, 400.0) / 100.0 }
+        .ColumnName => with_column(mut i, part) { c => c.title = text.clone() }
+        .ColumnLimit => with_column(mut i, part) { c => c.limit = held(x, 0.0, 999.0).to_u32() }
+        .CardName => with_card(mut i, part) { c => c.title = text.clone() }
+        .CardDay => with_card(mut i, part) { c => c.deadline = text.clone() }
+        .CardTags => with_card(mut i, part) { c => c.tags = tags_of(text) }
+        .NodeName => with_thought(mut i, part) { c => c.text = text.clone() }
+        .NodeLink => with_thought(mut i, part) { c => c.link = text.clone() }
+        .EventName => with_event(mut i, part) { c => c.title = text.clone() }
+        .EventDay => with_event(mut i, part) { c => c.date = text.clone() }
+        .EventTime => with_event(mut i, part) { c => c.time = text.clone() }
+        .PartColor => { with_card(mut i, part) { c => c.color = text.clone() }; with_column(mut i, part) { c => c.color = text.clone() }; with_event(mut i, part) { c => c.color = text.clone() }; with_thought(mut i, part) { c => c.color = text.clone() } }
+        _ => ()
+    } }?
+}
+
+/// Words with a comma between them; each of them once.
+pub fn tags_of(text: str) -> Vec<str> { let out: Vec<str> = []; for w in text.split(",") { let x = std.text.trim(w); if x != "" && !out.contains(x) { out.push(x) } }; out }
+
+/// Keeps what was typed in a field of the panel.
+pub fn filled(mut s: State, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    if refused_text(mut s, mut cmds) { return }
+    let .Some(d) = s.draft.take() else { return }
+    let text = std.text.trim(d.text)
+    if text != slot_text(s, d.slot) { put_slot(mut s, d.slot, text)? }
+}
+
+/// True: what was typed cannot be kept. It is dropped, and one is told why.
+pub fn refused_text(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(d) = s.draft.clone() else { return false }
+    let why = wrong(d.slot, std.text.trim(d.text))
+    if why == "" { return false }
+    s.draft = .None
+    notify(mut s, "Not kept", why, .Warning, mut cmds)
+    true
+}
+
+// ── choices ─────────────────────────────────────────────────────────────────
+
+/// Puts one of a row a place further, when there is one.
+pub fn swapped<T: std.Clone + std.Storable>(all: Vec<T>, i: u64, by: i64) -> Vec<T> {
+    let j = i.to_i64() + by
+    if j < 0 || j >= all.len().to_i64() { return all.clone() }
+    let out = all.clone()
+    out[i] = all[j.to_u64()].clone()
+    out[j.to_u64()] = all[i].clone()
+    out
+}
+
+pub fn set_on(mut s: State, set: Set) needs { All } fails { rpcbin.Fault } {
+    let part = s.part.clone()
+    let today = s.today()
+    let new = "p${s.now}-${s.undo.len()}"
+    match set {
+        .Font { to } => change_selected(mut s) { i => i.look.font = to }?
+        .Bold => change_selected(mut s) { i => i.look.bold = !i.look.bold }?
+        // In a document "at the top" says that someone chose where its words stand.
+        .Align { to } => change_selected(mut s) { i => i.look.align = to; if i.kind == .Document { i.look.valign = .Top } }?
+        .Valign { to } => change_selected(mut s) { i => i.look.valign = to }?
+        .Dash { to } => { change_selected(mut s) { i => i.look.dash = to }?; change_lines(mut s) { l => l.dash = to }? }
+        .Route { to } => change_lines(mut s) { l => l.route = to }?
+        .Cap { first, to } => change_lines(mut s) { l => if first { l.r#from.cap = to } else { l.to.cap = to } }?
+        .Way { to } => change_selected(mut s) { i => with_map(mut i) { m => m.direction = to } }?
+        .Branches { to } => change_selected(mut s) { i => with_map(mut i) { m => m.branches = to } }?
+        .FoldAll => change_selected(mut s) { i => with_map(mut i) { m => let up: Vec<str> = [x.parent.clone() for x in m.nodes]; let open = m.nodes.any() { x => x.parent != "" && !x.collapsed && up.contains(x.id) }; for k in 1..m.nodes.len() { m.nodes[k].collapsed = open && up.contains(m.nodes[k].id) } } }?
+        .CalView { to } => change_selected(mut s) { i => with_calendar(mut i) { c => c.r#view = to } }?
+        .CalStep { by } => change_selected(mut s) { i => with_calendar(mut i) { c => c.date = calendar_step(c, by, today) } }?
+        .Today => change_selected(mut s) { i => with_calendar(mut i) { c => c.date = day_text(today) } }?
+        .Sunday => change_selected(mut s) { i => with_calendar(mut i) { c => c.sunday_first = !c.sunday_first } }?
+        .Weekends => change_selected(mut s) { i => with_calendar(mut i) { c => c.weekends_hidden = !c.weekends_hidden } }?
+        .Weeks => change_selected(mut s) { i => with_calendar(mut i) { c => c.week_numbers = !c.week_numbers } }?
+        .Compact => change_selected(mut s) { i => with_kanban(mut i) { k => k.compact = !k.compact } }?
+        .Tinted => change_selected(mut s) { i => with_kanban(mut i) { k => k.tinted = !k.tinted } }?
+        .AddColumn => { change_selected(mut s) { i => if i.kanban is .Some(k) { i.place.width *= (k.columns.len() + 1).to_f64() / std.num.max(k.columns.len(), 1).to_f64() }; with_kanban(mut i) { k => k.columns.push(whiteboard.canvas.KanbanColumn { id: new.clone(), title: "New column", color: INKS[2 + k.columns.len() % 8].clone() }) } }?; s.part = new }
+        .AddCard => { let to = if s.column() is .Some((_, c)) { c } else if s.card() is .Some((_, c, _)) { c } else { 0 }; change_selected(mut s) { i => with_kanban(mut i) { k => if to < k.columns.len() { k.columns[to].cards.push(whiteboard.canvas.KanbanCard { id: new.clone(), title: "New card" }) } } }?; s.part = new }
+        .AddEvent => { change_selected(mut s) { i => with_calendar(mut i) { c => c.events.push(whiteboard.canvas.CalendarEvent { id: new.clone(), date: if day_of(c.date) is .Some(_) { c.date.clone() } else { day_text(today) }, title: "New event", color: "#3b82f6" }) } }?; s.part = new }
+        .SlideStep { by } => {
+            let all = s.slides()
+            let .Some(n) = s.one() else { return }
+            let .Some(i) = all.find_index() { x => x == n } else { return }
+            let now = swapped(all, i, by)
+            begin(mut s, [sid_of(s.items[x].sid) for x in all], [])
+            for k in 0..now.len() { s.items[now[k]].frame = .Some(whiteboard.canvas.Frame { slide: (k + 1).to_u32() }) }
+            settle(mut s)?
+        }
+        .Done => change_selected(mut s) { i => with_card(mut i, part) { c => c.done = !c.done } }?
+        .Due { days } => change_selected(mut s) { i => with_card(mut i, part) { c => c.deadline = day_text(today + days) } }?
+        .NoDue => change_selected(mut s) { i => with_card(mut i, part) { c => c.deadline = "" } }?
+        .CardTo { column } => change_selected(mut s) { i => if i.kanban.take() is .Some(k) { i.kanban = .Some(card_moved(k, part, column, 100000)) } }?
+        .PartStep { by } => {
+            if s.node() is .Some(_) { return move_node(mut s, if by < 0 { .Earlier } else { .Later })? }
+            if s.column() is .Some((_, c)) { change_selected(mut s) { i => with_kanban(mut i) { k => k.columns = swapped(k.columns, c, by) } }?; return }
+            if s.card() is .Some((_, c, d)) { change_selected(mut s) { i => with_kanban(mut i) { k => k.columns[c].cards = swapped(k.columns[c].cards, d, by) } }? }
+        }
+        .PartCopy => {
+            if s.card() is .Some((_, c, d)) { change_selected(mut s) { i => with_kanban(mut i) { k => let x = k.columns[c].cards[d].clone(); x.id = new.clone(); let all: Vec<whiteboard.canvas.KanbanCard> = []; for y in 0..k.columns[c].cards.len() { all.push(k.columns[c].cards[y].clone()); if y == d { all.push(x.clone()) } }; k.columns[c].cards = move all } }?; s.part = new; return }
+            if s.event() is .Some((_, e)) { change_selected(mut s) { i => with_calendar(mut i) { k => let x = k.events[e].clone(); x.id = new.clone(); k.events.push(move x) } }?; s.part = new }
+        }
+        .PartRemove => {
+            if s.column() is .Some((n, c)) {
+                if s.items[n].kanban is .Some(k) { if k.columns.len() < 2 { return } }
+                change_selected(mut s) { i => if i.kanban is .Some(k) { let count = k.columns.len().to_f64(); i.place.width *= (count - 1.0) / count }; with_kanban(mut i) { k => k.columns.retain { x => x.id != part } } }?
+                s.part = ""
+                return
+            }
+            if s.event() is .Some(_) { change_selected(mut s) { i => with_calendar(mut i) { k => k.events.retain { x => x.id != part } } }?; s.part = ""; return }
+            if s.card() is .Some(_) { change_selected(mut s) { i => with_kanban(mut i) { k => for c in 0..k.columns.len() { k.columns[c].cards.retain { x => x.id != part } } } }?; s.part = "" }
+        }
+    }
+}
+
+/// The Markdown behind a card, a node or an event.
+pub fn notes_of(s: State) -> str {
+    let .Some(n) = s.one() else { return "" }
+    if s.card() is .Some((_, c, d)) && s.items[n].kanban is .Some(k) { return k.columns[c].cards[d].notes.clone() }
+    if s.node() is .Some((_, k)) && s.items[n].mindmap is .Some(m) { return m.nodes[k].notes.clone() }
+    if s.event() is .Some((_, e)) && s.items[n].calendar is .Some(k) { return k.events[e].notes.clone() }
+    ""
+}
+
+/// Opens them in the large editor.
+pub fn write_notes(mut s: State) {
+    if s.sel.len() != 1 || s.part == "" { return }
+    let area = hero.TextAreaState.new(notes_of(s))
+    at_end(mut area)
+    s.writing = .Some(Writing { sid: s.sel[0].clone(), field: .Notes, part: s.part.clone(), large: true, area: move area, at: Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } })
+}

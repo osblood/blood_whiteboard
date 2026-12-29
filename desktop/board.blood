@@ -45,6 +45,8 @@ priv fn surface(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
     let busy = !(s.grip is .None)
     v.on_input { move e => match e.kind {
         .Move if !busy && s.there.len() == 0 => .Pass
+        // Over the panel at the right one scrolls the panel.
+        .Wheel { .. } if s.panel != .None && e.x > room.w - 332.0 && e.x < room.w - 12.0 && e.y > 66.0 && e.y < room.h - 66.0 => .Pass
         .Leave | .Focus | .Blur | .Mods | .Composing { .. } => .Pass
         _ => .Send(.Point { event: move e })
     } }
@@ -167,7 +169,7 @@ priv fn over(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
         }
         .Line { start, to } => new_line(s, c, room, start, whiteboard.canvas.ConnectorEnd { x: to.x, y: to.y, cap: .Arrow }, mut v)
         .End { sid, first, to } => if s.line_at(sid) is .Some(n) { let e = whiteboard.canvas.ConnectorEnd { x: to.x, y: to.y }; if first { new_line(s, c, room, e, s.lines[n].to, mut v) } else { new_line(s, c, room, s.lines[n].r#from, e, mut v) } }
-        .Card { item: sid, card: id, at: p, moved } => if moved && s.item_at(sid) is .Some(n) && s.items[n].kanban is .Some(k) { for col in k.columns { for d in col.cards { if d.id == id { let q = c.to_window(p); let z = c.zoom.to_f32(); card(mut v, t, d, ui.Rect { x: q.x - 90.0 * z, y: q.y - 20.0 * z, w: 190.0 * z, h: card_height(d).to_f32() * z }, z, 0.95, true) } } } }
+        .Card { item: sid, card: id, at: p, moved } => if moved && s.item_at(sid) is .Some(n) && s.items[n].kanban is .Some(k) { for col in k.columns { for d in col.cards { if d.id == id { let q = c.to_window(p); let z = c.zoom.to_f32(); card(mut v, t, d, ui.Rect { x: q.x - 90.0 * z, y: q.y - 20.0 * z, w: 190.0 * z, h: card_height(d, 190.0, factor(s.items[n].look), k.compact).to_f32() * z }, z, s.items[n].look, k, s.today(), 0.95, true) } } } }
         _ => ()
     } }
     v.stack("others", all_of()) { mut v =>
@@ -271,14 +273,17 @@ priv fn about_selected(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) 
     let .Some(a) = area else { return }
     let r = c.rect(a)
     let kinds: Vec<whiteboard.canvas.ItemKind> = [i.kind for i in s.items if s.sel.contains(sid_of(i.sid))]
-    let texts = kinds.any() { k => k is .Sticky | .Text | .Shape }
+    let texts = kinds.any() { k => !(k is .Drawing | .Image | .Emoji) }
+    let sided = kinds.any() { k => k is .Sticky | .Text | .Shape | .Document }
     let one = s.one()
     let kind: Option<whiteboard.canvas.ItemKind> = .None
     if one is .Some(n) { kind = .Some(s.items[n].kind) }
     let buttons: Vec<(str, hero.theme.IconName, str, Msg)> = []
-    if texts || (kinds.any() { k => k is .Frame | .Kanban | .Calendar }) { buttons.push(("fill", .Palette, "Fill color", .Pop { pop: .Fill })) }
+    buttons.push(("format", .SlidersHorizontal, "Properties  ⌘I", .Show { panel: .Format }))
+    if (kinds.any() { k => !(k is .Drawing | .Image | .Emoji | .Mindmap) }) { buttons.push(("fill", .Palette, "Fill color", .Pop { pop: .Fill })) }
     if s.sel_lines.len() > 0 || (kinds.any() { k => k is .Shape | .Drawing }) { buttons.push(("edge", .Circle, "Line color", .Pop { pop: .Edge })); buttons.push(("thin", .Minus, "Thinner line", .Do { act: .Thinner })); buttons.push(("thick", .Plus, "Thicker line", .Do { act: .Thicker })); buttons.push(("dash", .Ellipsis, "Solid, dashed or dotted", .Do { act: .Dash })) }
-    if texts { buttons.push(("ink", .Type, "Text color", .Pop { pop: .Ink })); buttons.push(("small", .ZoomOut, "Smaller text", .Do { act: .Smaller })); buttons.push(("large", .ZoomIn, "Larger text", .Do { act: .Larger })); buttons.push(("bold", .Bold, "Bold", .Do { act: .Bold })); buttons.push(("words left", .TextAlignStart, "Text to the left", .Do { act: .WordsLeft })); buttons.push(("words center", .TextAlignCenter, "Text in the middle", .Do { act: .WordsCenter })) }
+    if texts { buttons.push(("ink", .Type, "Text color", .Pop { pop: .Ink })); buttons.push(("small", .ZoomOut, "Smaller text", .Do { act: .Smaller })); buttons.push(("large", .ZoomIn, "Larger text", .Do { act: .Larger })); buttons.push(("bold", .Bold, "Bold", .Do { act: .Bold })) }
+    if sided { buttons.push(("words left", .TextAlignStart, "Text to the left", .Do { act: .WordsLeft })); buttons.push(("words center", .TextAlignCenter, "Text in the middle", .Do { act: .WordsCenter })) }
     if s.sel_lines.len() > 0 && s.sel.len() == 0 { buttons.push(("route", .GitBranch, "Straight, curved or elbow", .Do { act: .Route })); buttons.push(("start", .ArrowLeft, "Start of the line", .Do { act: .StartCap })); buttons.push(("end", .ArrowRight, "End of the line", .Do { act: .EndCap })) }
     if kind is .Some(.Mindmap) { buttons.push(("way", .Repeat, "To the right or down", .Do { act: .Direction })) }
     if kind is .Some(.Calendar) { buttons.push(("view", .Calendar, "Month, week or day", .Do { act: .View })) }
@@ -289,7 +294,7 @@ priv fn about_selected(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) 
     if s.sel.len() > 0 { buttons.push(("copy", .Copy, "Duplicate", .Do { act: .Duplicate })) }
     buttons.push(("delete", .Trash2, "Delete", .Do { act: .Delete }))
     let wide = buttons.len().to_f32() * 36.0 + 10.0
-    let x = std.f32.min(std.f32.max(70.0, r.x + r.w / 2.0 - wide / 2.0), std.f32.max(70.0, room.w - wide - 12.0))
+    let x = std.f32.min(std.f32.max(70.0, r.x + r.w / 2.0 - wide / 2.0), std.f32.max(70.0, room.w - wide - 12.0 - if s.panel == .None { 0.0 } else { 332.0 }))
     let y = if r.y - 92.0 > 66.0 { r.y - 92.0 } else if r.bottom() + 84.0 < room.h { r.bottom() + 40.0 } else { 66.0 }
     put(mut v, "about", x, y) { mut v =>
         plate(mut v, "bar", .Fixed(wide), false, t) { mut v => for (key, icon, label, press) in buttons { knob(mut v, key, icon, label, false, t, press.clone()) } }
@@ -380,7 +385,7 @@ priv fn presenting(s: State, n: u64, mut v: ui.View<Msg>) {
 priv fn menu(s: State, x: f32, y: f32, room: ui.Size, mut v: ui.View<Msg>) {
     let t = s.theme
     let some = s.sel.len() > 0
-    let list: Vec<(str, str, Act)> = if some || s.sel_lines.len() > 0 { [("Edit text", "↵", .Edit), ("Cut", "⌘X", .Cut), ("Copy", "⌘C", .Copy), ("Duplicate", "⌘D", .Duplicate), ("Bring to front", "⌘]", .Front), ("Send to back", "⌘[", .Back), ("Group", "⌘G", .Group), ("Ungroup", "⇧⌘G", .Ungroup), ("Lock or unlock", "⌘L", .Lock), ("Fainter", "", .Fainter), ("Delete", "⌫", .Delete)] } else { [("Paste", "⌘V", .Paste), ("Select all", "⌘A", .SelectAll), ("Show all", "1", .Fit), ("Undo", "⌘Z", .Undo), ("Export to a file", "", .Export)] }
+    let list: Vec<(str, str, Act)> = if some || s.sel_lines.len() > 0 { [("Edit text", "↵", .Edit), ("Properties", "⌘I", .Format), ("Cut", "⌘X", .Cut), ("Copy", "⌘C", .Copy), ("Duplicate", "⌘D", .Duplicate), ("Bring to front", "⌘]", .Front), ("Send to back", "⌘[", .Back), ("Group", "⌘G", .Group), ("Ungroup", "⇧⌘G", .Ungroup), ("Lock or unlock", "⌘L", .Lock), ("Fainter", "", .Fainter), ("Delete", "⌫", .Delete)] } else { [("Paste", "⌘V", .Paste), ("Select all", "⌘A", .SelectAll), ("Show all", "1", .Fit), ("Undo", "⌘Z", .Undo), ("Export to a file", "", .Export)] }
     let tall = list.len().to_f32() * 34.0 + 12.0
     put(mut v, "menu", std.f32.min(x, room.w - 232.0), std.f32.min(y, room.h - tall - 8.0)) { mut v =>
         plate(mut v, "list", .Fixed(220.0), true, t) { mut v => for (label, keys, act) in list {
@@ -399,8 +404,9 @@ priv fn side(s: State, room: ui.Size, mut v: ui.View<Msg>) {
     put(mut v, "side", room.w - 332.0, 66.0) { mut v =>
         let look = v.style(ui.Style { bg: .Some(hero.ink(t.overlay)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 14.0, shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.14 })
         v.col("panel", ui.Box { w: .Fixed(320.0), h: .Fixed(std.f32.max(200.0, room.h - 132.0)), gap: 12.0, pad: all(16.0), style: look }) { mut v =>
-            v.row("head", ui.Box { align: .Center }) { mut v => hero.text(mut v, "title", match s.panel { .Comments => "Comments", .Versions => "Versions", .Share => "Share", _ => "Keys" }, t, hero.Text { size: 16.0, face: ui.FACE_BOLD, width: .Fill }); knob(mut v, "close", .X, "Close the panel", false, t, .Show { panel: s.panel }) }
-            match s.panel { .Comments => comments(s, mut v), .Versions => versions(s, mut v), .Share => sharing(s, mut v), _ => keys(s, mut v) }
+            v.row("head", ui.Box { align: .Center }) { mut v => hero.text(mut v, "title", match s.panel { .Comments => "Comments", .Versions => "Versions", .Share => "Share", .Format => "Properties", _ => "Keys" }, t, hero.Text { size: 16.0, face: ui.FACE_BOLD, width: .Fill }); knob(mut v, "close", .X, "Close the panel", false, t, .Show { panel: s.panel }) }
+            if s.draft is .Some(_) { v.key(.Enter, ui.Mods {}, .FilledIn); v.key(.Escape, ui.Mods {}, .NotFilled) }
+            match s.panel { .Comments => comments(s, mut v), .Versions => versions(s, mut v), .Share => sharing(s, mut v), .Format => format(s, mut v), _ => keys(s, mut v) }
         }
     }
 }
@@ -454,7 +460,7 @@ priv fn sharing(s: State, mut v: ui.View<Msg>) {
 
 priv fn keys(s: State, mut v: ui.View<Msg>) {
     let t = s.theme
-    v.scroll("list", ui.Box { h: .Fill, gap: 7.0 }) { mut v => for (key, what) in [("V  H", "Select, hand"), ("S  T  R  O", "Note, text, rectangle, ellipse"), ("L", "Connector"), ("P  E", "Pen, eraser"), ("F  M  K  :", "Frame, mindmap, kanban, emoji"), ("Space", "Hold it to move the board"), ("Pinch  ⌘ scroll", "Zoom, where the pointer is"), ("+  –  0  1  2", "Zoom, 100%, all, selection"), ("↵", "Edit the text"), ("⌘Z  ⇧⌘Z", "Undo, redo"), ("⌘C  ⌘X  ⌘V  ⌘D", "Copy, cut, paste, duplicate"), ("⌘G  ⇧⌘G", "Group, ungroup"), ("⌘L", "Lock"), ("⌘]  ⌘[", "To the front, to the back"), ("← ↑ → ↓", "Move; with ⇧ ten times as far"), ("Mindmap", ""), ("⇥", "A daughter"), ("↵  ⇧↵", "A peer after it, before it"), ("← ↑ → ↓ ", "Go to another node"), ("Any letter", "Write new words on the node"), ("Space", "Change its words"), ("⇧⇥", "One level out"), ("⌘↑  ⌘↓", "Before or after its peer"), ("⌘.", "Fold and unfold"), ("Text", ""), ("⌘B  ⌘I  ⌘E", "Bold, italic, code"), ("⌘⇧H", "Title"), ("⌘⇧8  ⌘⇧7  ⌘⇧9", "Points, numbers, tasks"), ("⌘K", "Link"), ("⌘⇧↵", "Large, with a preview"), ("⌘↵", "Done"), ("⌘ while moving", "Do not snap")] {
+    v.scroll("list", ui.Box { h: .Fill, gap: 7.0 }) { mut v => for (key, what) in [("V  H", "Select, hand"), ("S  T  R  O", "Note, text, rectangle, ellipse"), ("L", "Connector"), ("P  E", "Pen, eraser"), ("F  M  K  :", "Frame, mindmap, kanban, emoji"), ("Space", "Hold it to move the board"), ("Pinch  ⌘ scroll", "Zoom, where the pointer is"), ("+  –  0  1  2", "Zoom, 100%, all, selection"), ("↵", "Edit the text"), ("⌘Z  ⇧⌘Z", "Undo, redo"), ("⌘C  ⌘X  ⌘V  ⌘D", "Copy, cut, paste, duplicate"), ("⌘G  ⇧⌘G", "Group, ungroup"), ("⌘I", "Properties of what is selected"), ("⌘L", "Lock"), ("⌘]  ⌘[", "To the front, to the back"), ("← ↑ → ↓", "Move; with ⇧ ten times as far"), ("Mindmap", ""), ("⇥", "A daughter"), ("↵  ⇧↵", "A peer after it, before it"), ("← ↑ → ↓ ", "Go to another node"), ("Any letter", "Write new words on the node"), ("Space", "Change its words"), ("⇧⇥", "One level out"), ("⌘↑  ⌘↓", "Before or after its peer"), ("⌘.", "Fold and unfold"), ("Text", ""), ("⌘B  ⌘I  ⌘E", "Bold, italic, code"), ("⌘⇧H", "Title"), ("⌘⇧8  ⌘⇧7  ⌘⇧9", "Points, numbers, tasks"), ("⌘K", "Link"), ("⌘⇧↵", "Large, with a preview"), ("⌘↵", "Done"), ("⌘ while moving", "Do not snap")] {
         v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v => hero.text(mut v, "key", key, t, hero.Text { size: 12.5, face: ui.FACE_MEDIUM, width: .Fixed(116.0) }); quiet(mut v, "what", what, t) }
     } }
 }

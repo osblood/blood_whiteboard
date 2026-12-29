@@ -1,0 +1,73 @@
+/// What the panel of properties does to an item, without a window.
+namespace whiteboard_app
+
+priv fn a_card(title: str) -> whiteboard.canvas.KanbanCard { whiteboard.canvas.KanbanCard { id: title.clone(), title: title.clone() } }
+
+test "a plain card is as high as ever, and one with more on it is higher" {
+    assert card_height(a_card("x"), 180.0, 1.0, false) == 44.0
+    let c = a_card("x")
+    c.deadline = "2026-12-31"
+    assert card_height(c, 180.0, 1.0, false) == 64.0 && card_height(c, 180.0, 1.0, true) == 44.0
+    c.notes = "**Much** to say"
+    assert card_height(c, 180.0, 1.0, false) > 64.0 && card_height(c, 180.0, 2.0, false) > card_height(c, 180.0, 1.0, false)
+    assert plain_of("# A\n\n**b** and `c`") == "A b and c" && plain_of("a\nb") == "a b"
+}
+
+test "a kanban grows with its cards and its letters, and shows all of them" {
+    let i = new_kanban(Area { x: 0.0, y: 0.0, w: 600.0, h: 200.0 })
+    if i.kanban.take() is .Some(k) { for n in 0..9u64 { k.columns[0].cards.push(a_card("card $n")) }; i.kanban = .Some(move k) }
+    for size in [16.0f64, 28.0, 10.0] {
+        i.look.font_size = size
+        grown_to_cards(mut i)
+        let shown: u64 = 0
+        for p in parts_of(i, 0) { if p.kind == .Card { shown += 1; assert p.at.bottom() <= i.place.height } }
+        assert shown == 9
+    }
+}
+
+test "a mindmap with other letters or wider nodes keeps its nodes apart, and as large as they were" {
+    let i = new_mindmap(Area { x: 0.0, y: 0.0, w: 10.0, h: 10.0 })
+    if i.mindmap is .Some(m) { assert (mind_scale(m, area_of(i.place), 1.0) - 1.0).abs() < 0.001 }
+    resized(mut i, 32.0)
+    remapped(mut i) { x => if x.mindmap.take() is .Some(m) { m.node_width = 260.0; m.spacing = 0.5; x.mindmap = .Some(move m) } }
+    let all: Vec<Area> = [p.at for p in parts_of(i, 0) if p.kind == .Node]
+    assert all.len() > 2
+    for a in 0..all.len() { assert (all[a].w - 260.0).abs() < 0.001 && (all[a].h - 80.0).abs() < 0.001; for b in a + 1..all.len() { assert !all[a].meets(all[b]) } }
+}
+
+test "a calendar without weekends, from Sunday, and with the numbers of its weeks" {
+    let c = whiteboard.canvas.Calendar { date: "2026-12-29" }
+    let (days, wide) = calendar_days(c, 0)
+    assert days.len() == 42 && wide == 7 && weekday(days[0]) == 0
+    c.sunday_first = true
+    let (sun, _) = calendar_days(c, 0)
+    assert weekday(sun[0]) == 6 && sun.contains(day_number(2026, 12, 1)) && sun.contains(day_number(2026, 12, 31))
+    c.weekends_hidden = true
+    let (work, five) = calendar_days(c, 0)
+    assert five == 5 && work.len() == 30 && !(work.any() { d => weekday(d) > 4 })
+    assert week_number(day_number(2026, 12, 29)) == 53 && week_number(day_number(2027, 1, 3)) == 53 && week_number(day_number(2027, 1, 4)) == 1 && week_number(day_number(2024, 12, 30)) == 1
+}
+
+test "events of a day stand by their time, and the last row says how many there are more" {
+    let c = whiteboard.canvas.Calendar { date: "2026-12-29", view: .Month }
+    for (id, time) in [("late", "18:00"), ("all", ""), ("early", "08:30"), ("noon", "12:00"), ("tea", "16:00")] { c.events.push(whiteboard.canvas.CalendarEvent { id: id.clone(), date: "2026-12-29", title: id.clone(), time: time.clone() }) }
+    let high = [p.id.clone() for p in calendar_parts(c, Area { x: 0.0, y: 0.0, w: 700.0, h: 1200.0 }, 0, 1.0) if p.kind == .Event]
+    assert high == ["all", "early", "noon", "tea", "late"]
+    let low = calendar_parts(c, Area { x: 0.0, y: 0.0, w: 700.0, h: 420.0 }, 0, 1.0)
+    let seen: u64 = 0
+    let more: u64 = 0
+    for p in low { if p.kind == .Event { seen += 1 }; if p.kind == .More { more += p.index } }
+    assert seen >= 1 && seen + more == 5
+}
+
+test "a field says what is wrong with it" {
+    assert wrong(.Size, "big") != "" && wrong(.Size, "18.5") == ""
+    assert wrong(.CardDay, "soon") != "" && wrong(.CardDay, "") == "" && wrong(.EventDay, "") != "" && wrong(.EventDay, "2026-12-31") == ""
+    assert wrong(.EventTime, "9:30") != "" && wrong(.EventTime, "09:30") == "" && wrong(.EventTime, "24:00") != ""
+    assert wrong(.Fill, "#12345") != "" && wrong(.Fill, "#1a2b3c") == "" && wrong(.Fill, "#zzzzzz") != ""
+    assert tags_of(" a, b,,a ,c") == ["a", "b", "c"]
+    assert number_text(16.0) == "16" && number_text(-2.5) == "-2.5" && number_text(0.04) == "0"
+    let all: Vec<i64> = [1, 2, 3]
+    let two: Vec<i64> = [2, 1, 3]
+    assert swapped(all, 0, 1) == two && swapped(all, 0, -1) == all && swapped(all, 2, 1) == all
+}

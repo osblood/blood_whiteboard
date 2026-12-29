@@ -1,0 +1,17 @@
+/// A field of the panel that is refused.
+namespace whiteboard_app
+
+test "a field that is wrong is not kept, and one is told why" {
+    let s = State.new("test", "w", false)
+    let i = new_kanban(Area { x: 0.0, y: 0.0, w: 600.0, h: 400.0 })
+    i.sid = .Some("1")
+    if i.kanban.take() is .Some(k) { k.columns[0].cards.push(whiteboard.canvas.KanbanCard { id: "c", title: "c" }); i.kanban = .Some(move k) }
+    s.items = [move i]
+    s.sel = ["1"]
+    s.part = "c"
+    assert s.card() is .Some(_) && slot_text(s, .CardName) == "c" && slot_text(s, .CardDay) == ""
+    s.draft = .Some(Draft { slot: .CardDay, text: "someday" })
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    assert refused_text(mut s, mut cmds)
+    assert s.draft is .None && s.notices.len() == 1 && s.notices[0].detail.contains("2026-12-31")
+}
