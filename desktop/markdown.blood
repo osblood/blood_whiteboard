@@ -260,12 +260,12 @@ pub fn high_of(text: str, wide: f64, size: f64) -> f64 {
 
 /// The other side of the text that is typed: `from` to `to` becomes `text`, and `a` to `b` is selected.
 priv fn put_in(mut s: hero.TextAreaState, start: u64, end: u64, text: str, a: u64, b: u64) {
-    let _ = s.apply(ui.FieldChange { operation: .Paste, selection: ui.FieldSelection { anchor: start, caret: end }, text: text.clone() })
-    let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.FieldSelection { anchor: a, caret: b } })
+    let _ = s.apply(ui.FieldChange { operation: .Paste, selection: ui.doc.Selection { anchor: start, caret: end }, text: text.clone() })
+    let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.doc.Selection { anchor: a, caret: b } })
 }
 
 /// The caret after the last sign.
-pub fn at_end(mut s: hero.TextAreaState) { let n = s.value().len(); let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.FieldSelection { anchor: n, caret: n } }) }
+pub fn at_end(mut s: hero.TextAreaState) { let n = s.value().len(); let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.doc.Selection { anchor: n, caret: n } }) }
 
 /// Gives the selected words or lines a look, or takes it away when they have it.
 pub fn restyle(mut s: hero.TextAreaState, how: Style) {

@@ -1,7 +1,6 @@
 /// blood_whiteboard in Blood: boards, objects, connectors, comments, and working on them together.
 Package {
     name: "whiteboard"
-    entry: "whiteboard.main"
     // `mallopt`: see memory.blood. `hero_carried_*`: services/blood_whiteboard in the program, from `oschema meta`.
     ffi: Ffi { symbols: ["mallopt", "hero_carried_*"], common: Link { c_sources: ["gen/carried.c"], include_dirs: ["gen"] } }
     deps: [

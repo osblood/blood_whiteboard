@@ -142,17 +142,13 @@ priv fn usual_file() -> str needs { std.sys.Env, std.sys.Fs } {
     "$folder/$NAME.sqlite"
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let args = std.os.args()
-        // All of services/blood_whiteboard is in this program: see gen/carried.blood.
-        let about = about(provide { Inside } { carried() })
-        // First the standard commands: none of them makes a file.
-        if command_line.standard(about, args) is .Some(code) { return code }
-        if args[0] != "--server" || args.len() == 2 || args.len() > 3 { return command_line.wrong_command(NAME) }
-        provide { Allocator } { keep_little() }
-        provide { std.sys.Signals.Live } {
-            if args.len() == 3 { serve_as(args[1], args[2], about) } else { serve_as(NAME, usual_file(), about) }
-        }
-    }
+pub fn run_main() -> u8 needs { std.sys.Host, std.tasks.Tasks, Inside, Allocator } {
+    let args = std.os.args()
+    // All of services/blood_whiteboard is in this program: see gen/carried.blood.
+    let about = about(carried())
+    // First the standard commands: none of them makes a file.
+    if command_line.standard(about, args) is .Some(code) { return code }
+    if args[0] != "--server" || args.len() == 2 || args.len() > 3 { return command_line.wrong_command(NAME) }
+    keep_little()
+    if args.len() == 3 { serve_as(args[1], args[2], about) } else { serve_as(NAME, usual_file(), about) }
 }
