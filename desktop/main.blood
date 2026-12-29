@@ -37,8 +37,8 @@ priv fn step(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net
 priv fn export(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock, std.sys.Fs } {
     let name = ""
     if s.board is .Some(b) { for c in b.name.chars() { if c.to_i32() < 48 || c == ':' || c == '\\' { name.push("_") } else { name.push_char(c) } } }
-    let path = "${s.home}/Downloads/$name-${s.now}.json"
-    match try std.sys.write_text(path, text) { .Ok(_) => notify(mut s, "Exported", path, .Success, mut cmds), .Err(_) => notify(mut s, "The file could not be written", path, .Danger, mut cmds) }
+    let path = "${s.home}/Downloads/$name-${s.now}.${s.file_kind}"
+    match try std.sys.write_text(path, text) { .Ok(_) => notify(mut s, if s.file_kind == "hflow" { "Saved as a program" } else { "Exported" }, path, .Success, mut cmds), .Err(_) => notify(mut s, "The file could not be written", path, .Danger, mut cmds) }
 }
 
 pub fn main() -> u8 {

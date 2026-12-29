@@ -229,6 +229,7 @@ priv fn top(s: State, room: ui.Size, mut v: ui.View<Msg>) {
             knob(mut v, "vote", .ThumbsUp, "Vote", s.pop == .Vote || s.open_vote() is .Some(_), t, .Pop { pop: .Vote })
             knob(mut v, "comments", .MessageSquare, "Comments", s.panel == .Comments, t, .Show { panel: .Comments })
             knob(mut v, "versions", .History, "Versions", s.panel == .Versions, t, .Show { panel: .Versions })
+            knob(mut v, "save", .Save, "Save as a program that makes this board (hflow)", false, t, .Do { act: .SaveProgram })
             knob(mut v, "export", .Download, "Export to a file", false, t, .Do { act: .Export })
             knob(mut v, "present", .Play, "Present", false, t, .Present)
             v.space()

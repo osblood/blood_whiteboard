@@ -623,7 +623,8 @@ pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fail
         .Direction => if s.one() is .Some(n) && s.items[n].mindmap is .Some(m) { let to: whiteboard.canvas.MindmapDirection = if m.direction == .Right { .Down } else { .Right }; set_on(mut s, .Way { to })? }
         .View => change_selected(mut s) { i => if i.calendar.take() is .Some(c) { c.r#view = match c.r#view { .Month => .Week, .Week => .Day, .Day => .Month }; i.calendar = .Some(move c) } }?
         .Star => { let _ = whiteboard.board.BoardApi.board_star(s.board_sid())?; s.board = .Some(whiteboard.board.BoardApi.board_open(s.board_sid())?) }
-        .Export => s.file = .Some(whiteboard.board.BoardApi.board_export(s.board_sid())?)
+        .Export => { s.file = .Some(whiteboard.board.BoardApi.board_export(s.board_sid())?); s.file_kind = "json" }
+        .SaveProgram => { s.file = .Some(whiteboard.board.BoardApi.board_save(s.board_sid())?); s.file_kind = "hflow" }
         .Format => s.panel = if s.panel == .Format { .None } else { .Format }
         .Minimap => s.minimap = !s.minimap
         .Grid => if s.board is .Some(b) {

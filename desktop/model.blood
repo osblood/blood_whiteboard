@@ -12,7 +12,7 @@ namespace whiteboard_app
     Undo, Redo, Copy, Cut, Paste, Duplicate, Delete, SelectAll, Front, Back, Group, Ungroup, Lock,
     Left, Center, Right, Top, Middle, Bottom, SpreadX, SpreadY,
     Larger, Smaller, Bold, WordsLeft, WordsCenter, WordsRight, Dash, Thicker, Thinner, Fainter,
-    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, EditLarge, Daughter, Peer, PeerAbove, Outward, Earlier, Later, Fold, Slide, Direction, View, Export, Star, Minimap, Grid, Format,
+    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, EditLarge, Daughter, Peer, PeerAbove, Outward, Earlier, Later, Fold, Slide, Direction, View, SaveProgram, Export, Star, Minimap, Grid, Format,
 }
 
 /// What a text that is typed belongs to.
@@ -186,6 +186,8 @@ pub struct State {
     pub slide: Option<u64> = .None
     /// An export that waits to be written to a file.
     pub file: Option<str> = .None
+    /// How the name of the file ends.
+    pub file_kind: str = "json"
     pub home: str = ""
     pub turn: u64 = 0
     pub ticks: u64 = 0
