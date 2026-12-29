@@ -1,0 +1,50 @@
+/// A field of the panel that is refused.
+namespace whiteboard_app
+
+test "a field that is wrong is not kept, and one is told why" {
+    let s = State.new("test", "w", false)
+    let i = new_kanban(Area { x: 0.0, y: 0.0, w: 600.0, h: 400.0 })
+    i.sid = .Some("1")
+    if i.kanban.take() is .Some(k) { k.columns[0].cards.push(whiteboard.canvas.KanbanCard { id: "c", title: "c" }); i.kanban = .Some(move k) }
+    s.items = [move i]
+    s.sel = ["1"]
+    s.part = "c"
+    assert s.card() is .Some(_) && slot_text(s, .CardName) == "c" && slot_text(s, .CardDay) == ""
+    s.draft = .Some(Draft { slot: .CardDay, text: "someday" })
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    assert refused_text(mut s, mut cmds)
+    assert s.draft is .None && s.notices.len() == 1 && s.notices[0].detail.contains("2026-12-31")
+}
+
+test "a line goes through its bends, whatever its way" {
+    let (a, b): ((Spot, whiteboard.canvas.Side), (Spot, whiteboard.canvas.Side)) = ((Spot { x: 0.0, y: 0.0 }, .Right), (Spot { x: 100.0, y: 0.0 }, .Left))
+    let bends: Vec<whiteboard.canvas.Bend> = [whiteboard.canvas.Bend { x: 50.0, y: 80.0 }]
+    for how in [whiteboard.canvas.LineRoute.Straight, .Curved, .Elbow] {
+        let l = through(a, b, bends, how)
+        assert l[0].x == 0.0 && l[l.len() - 1].x == 100.0 && (l.any() { p => apart(p, Spot { x: 50.0, y: 80.0 }) < 0.001 })
+    }
+    assert through(a, b, [], .Straight).len() == 2
+}
+
+test "a mindmap of the server's template is as large as the window draws it" {
+    let i = whiteboard.board.from_template(.Mindmap).items[0].clone()
+    let (w, h) = (i.place.width, i.place.height)
+    grown_to_fit(mut i, 1.0)
+    assert i.place.width == w && i.place.height == h
+}
+
+test "the theme of a board goes before that of who looks" {
+    let s = State.new("test", "w", false)
+    let b = whiteboard.board.Board { workspace_sid: "", name: "b", background: whiteboard.board.Background { theme: .Dark } }
+    s.board = .Some(b.clone())
+    dressed(mut s)
+    assert s.theme.is_dark()
+    s.likes.dark = true
+    b.background.theme = .Ocean
+    s.board = .Some(b)
+    dressed(mut s)
+    assert !s.theme.is_dark()
+    s.board = .None
+    dressed(mut s)
+    assert s.theme.is_dark()
+}

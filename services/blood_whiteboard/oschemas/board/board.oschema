@@ -9,9 +9,14 @@ Workspace = {
 
 BackgroundPattern = "dots" | "grid" | "lines" | "plain"
 
+# own=that of each user
+BoardTheme = "own" | "light" | "dark" | "ocean" | "warm" | "minimal"
+
 Background = {
   color:   str                      # hex; ""=that of the theme
   pattern: BackgroundPattern = "dots"
+  image:   str                      # URL or data URI, behind all; ""=none
+  theme:   BoardTheme = "own"       # for everyone on the board; a color of its own goes before it
 }
 
 # Board [rootobject]
@@ -41,12 +46,21 @@ WorkspaceEdit = {
   description?: str
 }
 
+TemplateName = "blank" | "brainstorm" | "retrospective" | "kanban" | "mindmap" | "flowchart"
+
+Template = {
+  name:  TemplateName
+  title: str
+  about: str
+}
+
 BoardMake = {
   workspace_sid: str # ""=the default workspace, made when there is none
   name:          str # ""="Untitled Board"; a taken name gets a number
   description:   str
   from_sid:      str # copy of this board or template, with all on it; ""=empty
   is_template:   bool
+  template:      TemplateName = "blank" # what is on it at first; not together with from_sid
 }
 
 # ?=keep
@@ -76,6 +90,7 @@ service BoardService {
 
   boards(workspace_sid: str) -> [Board] @readonly     # newest change first; ""=of all workspaces
   board_open(board_sid: str) -> Board @readonly
+  templates() -> [Template] @readonly                 # what board_make can begin with
   board_make(req: BoardMake) -> Board
   board_edit(req: BoardEdit) -> Board
   board_star(board_sid: str) -> bool                  # on or off for the caller; true=starred now
@@ -87,4 +102,5 @@ service BoardService {
 
   board_export(board_sid: str) -> str @readonly       # JSON, version 2
   board_import(req: BoardImport) -> Board
+  board_save(board_sid: str) -> str @readonly         # a program in hflow; hero_reflex runs it, and that makes the board again
 }

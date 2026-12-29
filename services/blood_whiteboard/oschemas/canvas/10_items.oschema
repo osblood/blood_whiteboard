@@ -20,6 +20,7 @@ Place = {
 }
 
 # How an item looks. All kinds have the same fields; one that a kind does not use has no effect.
+# In a kanban, mindmap, calendar, frame and webpage all words grow and shrink with `font_size`; 16 is their normal size.
 Look = {
   fill:         str
   stroke:       str
@@ -54,6 +55,9 @@ Frame = {
 # kanban
 Kanban = {
   columns: [KanbanColumn] # left to right
+  compact: bool           # a card shows its title, and nothing else
+  tinted:  bool           # a column has its color as its ground
+  card_height: f64        # at least, 20..1000; 0=as high as what is in it
 }
 KanbanColumn = {
   id:    str          # unique in its item; set by the server when ""
@@ -69,12 +73,17 @@ KanbanCard = {
   deadline: str  # YYYY-MM-DD; ""=none
   tags:     [str]
   done:     bool
+  color:    str  # ""=none
 }
 
 # mindmap
 MindmapDirection = "right" | "down"
+BranchLine = "curved" | "straight" | "elbow"
 Mindmap = {
   direction: MindmapDirection = "right"
+  node_width: f64          # 60..600, before the map is made larger or smaller; 0=150
+  spacing:    f64          # 0.3..4, times the normal room between nodes; 0=1
+  branches:   BranchLine = "curved"
   nodes:     [MindmapNode] # the first is the root; children of one parent stand in this order
 }
 MindmapNode = {
@@ -93,12 +102,17 @@ Calendar = {
   view:   CalendarView = "month"
   date:   str              # YYYY-MM-DD, a day in what is shown
   events: [CalendarEvent]
+  sunday_first:    bool     # else a week begins on Monday
+  weekends_hidden: bool
+  week_numbers:    bool     # of ISO 8601, beside a month
 }
 CalendarEvent = {
   id:    str # set by the server when ""
   date:  str # YYYY-MM-DD
   title: str
   color: str
+  time:  str # HH:MM; ""=the whole day
+  notes: str # md
 }
 
 # Item [rootobject]
@@ -142,16 +156,25 @@ ConnectorEnd = {
   cap:      LineEnd = "none"
 }
 
+# A bend, board px.
+Bend = {
+  x: f64
+  y: f64
+}
+
 # Connector [rootobject]
 Connector = {
   board_sid:    str @ref(board:Board) @index
   from:         ConnectorEnd
   to:           ConnectorEnd
   route:        LineRoute = "curved"
+  bends:        [Bend]     # it goes through these, from start to end; []=its own way
   label:        str
   stroke:       str
   stroke_width: f64 = 2.0
   dash:         LineDash = "solid"
+  font_size:    f64        # of the label; 0=13
+  text_color:   str        # of the label
   z:            f64
   author:       str      # user sid; set by the server
   revision:     u64      # as with Item

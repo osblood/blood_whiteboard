@@ -1,7 +1,7 @@
 /// What is inside a kanban, a mindmap and a calendar, and where. Painting and the pointer both ask here.
 namespace whiteboard_app
 
-@derive(Copy, Eq, Show) pub enum PartKind { Title, Column, Card, AddCard, AddColumn, Node, Fold, Day, Event, Back, Next }
+@derive(Copy, Eq, Show) pub enum PartKind { Title, Column, Card, AddCard, AddColumn, Node, Fold, Day, Event, More, Back, Next }
 
 /// `id`: of the card, column, node or event; the day as YYYY-MM-DD. `up`: the column of a card.
 pub struct Part { pub kind: PartKind, pub id: str = "", pub up: str = "", pub at: Area, pub index: u64 = 0 }
@@ -13,47 +13,83 @@ priv const PAD: f64 = 10.0
 pub const NODE_W: f64 = 150.0
 pub const NODE_H: f64 = 40.0
 
-pub fn card_height(c: whiteboard.canvas.KanbanCard) -> f64 { if c.deadline != "" || c.tags.len() > 0 { 64.0 } else { 44.0 } }
+/// How much larger than normal the words in a kanban, mindmap, calendar, frame or webpage are.
+pub fn factor(l: whiteboard.canvas.Look) -> f64 { if l.font_size > 0.0 { l.font_size / 16.0 } else { 1.0 } }
 
-pub fn kanban_parts(k: whiteboard.canvas.Kanban, a: Area) -> Vec<Part> {
-    let out: Vec<Part> = [Part { kind: .Title, at: Area { x: a.x, y: a.y, w: a.w - 48.0, h: HEAD } }, Part { kind: .AddColumn, at: Area { x: a.right() - 40.0, y: a.y + 8.0, w: 28.0, h: 28.0 } }]
-    let n = std.num.max(k.columns.len(), 1).to_f64()
-    let wide = std.f64.max(40.0, (a.w - PAD * (n + 1.0)) / n)
+/// About how many lines a text takes. Only the window can measure, and where things are has to be known without it.
+priv fn rows_for(text: str, wide: f64, size: f64, most: u64) -> u64 { std.num.min((std.f64.floor(text.len().to_f64() * size * 0.5 / std.f64.max(wide, size)) + 1.0).to_u64(), most) }
+
+/// The words of a Markdown text without its signs, in one line.
+pub fn plain_of(text: str) -> str {
+    if !is_marked(text) { return std.text.trim(std.text.replace(text, "\n", " ")) }
+    let out: Vec<str> = []
+    for b in blocks_of(text) { let line = std.text.join([r.text.clone() for r in b.runs], ""); if line != "" { out.push(move line) } }
+    std.text.join(out, " ")
+}
+
+/// How high the title, the notes and the last line of a card are, for words of normal size.
+pub fn card_rows(c: whiteboard.canvas.KanbanCard, wide: f64, f: f64, compact: bool) -> (f64, f64, f64) {
+    let title = rows_for(c.title, wide - 20.0, 13.5 * f, 3).to_f64() * 17.0
+    if compact { return (title, 0.0, 0.0) }
+    let words = if c.notes == "" { "" } else { plain_of(c.notes) }
+    (title, if words == "" { 0.0 } else { rows_for(words, wide - 20.0, 11.5 * f, 3).to_f64() * 15.0 + 4.0 }, if c.deadline != "" || c.tags.len() > 0 { 20.0 } else { 0.0 })
+}
+
+/// The height of a card in its kanban, which may ask for more.
+pub fn card_room(k: whiteboard.canvas.Kanban, c: whiteboard.canvas.KanbanCard, wide: f64, f: f64) -> f64 { std.f64.max(k.card_height, card_height(c, wide, f, k.compact)) }
+pub fn card_height(c: whiteboard.canvas.KanbanCard, wide: f64, f: f64, compact: bool) -> f64 { let (a, b, d) = card_rows(c, wide, f, compact); (27.0 + a + b + d) * f }
+
+priv fn column_width(k: whiteboard.canvas.Kanban, wide: f64) -> f64 { let n = std.num.max(k.columns.len(), 1).to_f64(); std.f64.max(40.0, (wide - PAD * (n + 1.0)) / n) }
+
+/// How high a kanban has to be to show all its cards.
+pub fn kanban_height(k: whiteboard.canvas.Kanban, wide: f64, f: f64) -> f64 {
+    let w = column_width(k, wide) - 16.0
+    let most = 0.0
+    for c in k.columns { let y = (HEAD + 38.0) * f; for d in c.cards { y += card_room(k, d, w, f) + 8.0 }; most = std.f64.max(most, y) }
+    most + 26.0 * f + PAD * 2.0
+}
+
+pub fn kanban_parts(k: whiteboard.canvas.Kanban, a: Area, f: f64) -> Vec<Part> {
+    let head = HEAD * f
+    let out: Vec<Part> = [Part { kind: .Title, at: Area { x: a.x, y: a.y, w: a.w - 48.0, h: head } }, Part { kind: .AddColumn, at: Area { x: a.right() - 40.0, y: a.y + head / 2.0 - 14.0, w: 28.0, h: 28.0 } }]
+    let wide = column_width(k, a.w)
     for i in 0..k.columns.len() {
         let c = k.columns[i]
         let x = a.x + PAD + i.to_f64() * (wide + PAD)
-        out.push(Part { kind: .Column, id: c.id.clone(), index: i, at: Area { x, y: a.y + HEAD, w: wide, h: std.f64.max(40.0, a.h - HEAD - PAD) } })
-        let y = a.y + HEAD + 38.0
+        out.push(Part { kind: .Column, id: c.id.clone(), index: i, at: Area { x, y: a.y + head, w: wide, h: std.f64.max(40.0, a.h - head - PAD) } })
+        let y = a.y + head + 38.0 * f
         for m in 0..c.cards.len() {
-            let h = card_height(c.cards[m])
-            if y + h > a.bottom() - PAD - 30.0 { break }
+            let h = card_room(k, c.cards[m], wide - 16.0, f)
+            if y + h > a.bottom() - PAD - 30.0 * f { break }
             out.push(Part { kind: .Card, id: c.cards[m].id.clone(), up: c.id.clone(), index: m, at: Area { x: x + 8.0, y, w: wide - 16.0, h } })
             y += h + 8.0
         }
-        out.push(Part { kind: .AddCard, id: c.id.clone(), index: i, at: Area { x: x + 8.0, y: std.f64.min(y, a.bottom() - PAD - 28.0), w: wide - 16.0, h: 26.0 } })
+        out.push(Part { kind: .AddCard, id: c.id.clone(), index: i, at: Area { x: x + 8.0, y: std.f64.min(y, a.bottom() - PAD - 28.0 * f), w: wide - 16.0, h: 26.0 * f } })
     }
     out
 }
 
 /// The mindmap as it stands by itself, from 0,0: each node that shows, and the size of all.
-pub fn mind_layout(m: whiteboard.canvas.Mindmap) -> (Vec<(u64, Area)>, f64, f64) {
+pub fn mind_layout(m: whiteboard.canvas.Mindmap, f: f64) -> (Vec<(u64, Area)>, f64, f64) {
     let out: Vec<(u64, Area)> = []
-    if m.nodes.len() == 0 { return (out, NODE_W, NODE_H) }
+    let (nw, nh) = (if m.node_width > 0.0 { m.node_width } else { NODE_W }, NODE_H * f)
+    let room = if m.spacing > 0.0 { m.spacing } else { 1.0 }
+    if m.nodes.len() == 0 { return (out, nw, nh) }
     let down = m.direction == .Down
-    let end = lay(m, 0, 0, 0.0, down, mut out)
-    let (w, h) = (NODE_W, NODE_H)
+    let end = lay(m, 0, 0, 0.0, down, nw, nh, room, mut out)
+    let (w, h) = (nw, nh)
     for (_, a) in out { w = std.f64.max(w, a.right()); h = std.f64.max(h, a.bottom()) }
     let _ = end
     (out, w, h)
 }
 
 /// Lays a node with all under it from `at` on, and says where the next may begin.
-priv fn lay(m: whiteboard.canvas.Mindmap, i: u64, depth: u64, at_: f64, down: bool, mut out: Vec<(u64, Area)>) -> f64 {
-    let (along, gap): (f64, f64) = if down { (NODE_W, 20.0) } else { (NODE_H, 14.0) }
+priv fn lay(m: whiteboard.canvas.Mindmap, i: u64, depth: u64, at_: f64, down: bool, nw: f64, nh: f64, room: f64, mut out: Vec<(u64, Area)>) -> f64 {
+    let (along, gap): (f64, f64) = if down { (nw, 20.0 * room) } else { (nh, 14.0 * room) }
     let next = at_
     let kids: Vec<u64> = if m.nodes[i].collapsed || depth > 60 { [] } else { [k for k in 1..m.nodes.len() if k != i && (m.nodes[k].parent == m.nodes[i].id || (i == 0 && m.nodes[k].parent == ""))] }
     let first = out.len()
-    for k in kids { next = lay(m, k, depth + 1, next, down, mut out) + gap }
+    for k in kids { next = lay(m, k, depth + 1, next, down, nw, nh, room, mut out) + gap }
     let mid = at_
     if kids.len() > 0 {
         next -= gap
@@ -63,15 +99,15 @@ priv fn lay(m: whiteboard.canvas.Mindmap, i: u64, depth: u64, at_: f64, down: bo
         mid = (lo + hi) / 2.0
     }
     let far = depth.to_f64()
-    out.push((i, if down { Area { x: mid, y: far * (NODE_H + 46.0), w: NODE_W, h: NODE_H } } else { Area { x: far * (NODE_W + 56.0), y: mid, w: NODE_W, h: NODE_H } }))
+    out.push((i, if down { Area { x: mid, y: far * (nh + 46.0 * room), w: nw, h: nh } } else { Area { x: far * (nw + 56.0 * room), y: mid, w: nw, h: nh } }))
     std.f64.max(next, at_ + along)
 }
 
 /// How much larger than by itself a mindmap is shown.
-pub fn mind_scale(m: whiteboard.canvas.Mindmap, a: Area) -> f64 { let (_, w, _) = mind_layout(m); std.f64.max(0.05, a.w / w) }
+pub fn mind_scale(m: whiteboard.canvas.Mindmap, a: Area, f: f64) -> f64 { let (_, w, _) = mind_layout(m, f); std.f64.max(0.05, a.w / w) }
 
-pub fn mind_parts(m: whiteboard.canvas.Mindmap, a: Area) -> Vec<Part> {
-    let (all, w, _) = mind_layout(m)
+pub fn mind_parts(m: whiteboard.canvas.Mindmap, a: Area, f: f64) -> Vec<Part> {
+    let (all, w, _) = mind_layout(m, f)
     let k = a.w / w
     let out: Vec<Part> = []
     for (i, n) in all {
@@ -126,12 +162,28 @@ pub fn weekday(day: i64) -> i64 { let n = (day + 3) % 7; if n < 0 { n + 7 } else
 pub const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 pub const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
+/// Where a day stands in its week, from 0.
+priv fn in_week(c: whiteboard.canvas.Calendar, day: i64) -> i64 { if c.sunday_first { (weekday(day) + 1) % 7 } else { weekday(day) } }
+
 /// The first day that shows, and how many weeks.
 pub fn calendar_from(c: whiteboard.canvas.Calendar, today: i64) -> (i64, i64) {
     let day = day_of(c.date) ?? today
-    if c.r#view == .Month { let (y, m, _) = date_of(day); let first = day_number(y, m, 1); return (first - weekday(first), 6) }
-    (day - weekday(day), 1)
+    if c.r#view == .Month { let (y, m, _) = date_of(day); let first = day_number(y, m, 1); return (first - in_week(c, first), 6) }
+    (day - in_week(c, day), 1)
 }
+
+/// The days that show, from left to right and down, and how many stand beside each other.
+pub fn calendar_days(c: whiteboard.canvas.Calendar, today: i64) -> (Vec<i64>, u64) {
+    if c.r#view == .Day { return ([day_of(c.date) ?? today], 1) }
+    let (first, weeks) = calendar_from(c, today)
+    ([first + n for n in 0..weeks * 7 if !c.weekends_hidden || weekday(first + n) < 5], if c.weekends_hidden { 5 } else { 7 })
+}
+
+/// The number of the week a day is in, as ISO 8601 counts: that of its Thursday.
+pub fn week_number(day: i64) -> i64 { let d = day - weekday(day) + 3; let (y, _, _) = date_of(d); (d - day_number(y, 1, 1)) / 7 + 1 }
+
+/// The room at the left for the numbers of the weeks.
+pub fn weeks_room(c: whiteboard.canvas.Calendar, f: f64) -> f64 { if c.week_numbers && c.r#view != .Day { 26.0 * f } else { 0.0 } }
 
 /// The day a calendar shows after one step back or on.
 pub fn calendar_step(c: whiteboard.canvas.Calendar, by: i64, today: i64) -> str {
@@ -142,24 +194,29 @@ pub fn calendar_step(c: whiteboard.canvas.Calendar, by: i64, today: i64) -> str 
     day_text(day_number(n / 12, n % 12 + 1, 1))
 }
 
-pub fn calendar_parts(c: whiteboard.canvas.Calendar, a: Area, today: i64) -> Vec<Part> {
+pub fn calendar_parts(c: whiteboard.canvas.Calendar, a: Area, today: i64, f: f64) -> Vec<Part> {
+    let head = HEAD * f
     let out: Vec<Part> = [
-        Part { kind: .Title, at: Area { x: a.x, y: a.y, w: a.w - 80.0, h: HEAD } }
-        Part { kind: .Back, at: Area { x: a.right() - 72.0, y: a.y + 8.0, w: 28.0, h: 28.0 } }
-        Part { kind: .Next, at: Area { x: a.right() - 38.0, y: a.y + 8.0, w: 28.0, h: 28.0 } }
+        Part { kind: .Title, at: Area { x: a.x, y: a.y, w: a.w - 80.0, h: head } }
+        Part { kind: .Back, at: Area { x: a.right() - 72.0, y: a.y + head / 2.0 - 14.0, w: 28.0, h: 28.0 } }
+        Part { kind: .Next, at: Area { x: a.right() - 38.0, y: a.y + head / 2.0 - 14.0, w: 28.0, h: 28.0 } }
     ]
-    let (first, weeks): (i64, i64) = if c.r#view == .Day { (day_of(c.date) ?? today, 1) } else { calendar_from(c, today) }
-    let days: i64 = if c.r#view == .Day { 1 } else { 7 }
-    let top = a.y + HEAD + 22.0
-    let (w, h) = (a.w / days.to_f64(), std.f64.max(10.0, (a.bottom() - top) / weeks.to_f64()))
-    for n in 0..days * weeks {
-        let id = day_text(first + n)
-        let cell = Area { x: a.x + (n % days).to_f64() * w, y: top + (n / days).to_f64() * h, w, h }
-        let y = cell.y + 20.0
-        for i in 0..c.events.len() {
-            if c.events[i].date != id || y + 17.0 > cell.bottom() { continue }
-            out.push(Part { kind: .Event, id: c.events[i].id.clone(), up: id.clone(), index: i, at: Area { x: cell.x + 3.0, y, w: cell.w - 6.0, h: 16.0 } })
-            y += 18.0
+    let (days, wide) = calendar_days(c, today)
+    let (left, top) = (a.x + weeks_room(c, f), a.y + head + 22.0 * f)
+    let (w, h) = ((a.right() - left) / wide.to_f64(), std.f64.max(10.0, (a.bottom() - top) / std.f64.ceil(days.len().to_f64() / wide.to_f64())))
+    for n in 0..days.len() {
+        let id = day_text(days[n])
+        let cell = Area { x: left + (n % wide).to_f64() * w, y: top + (n / wide).to_f64() * h, w, h }
+        let y = cell.y + 20.0 * f
+        // Those of the whole day first, then by their time.
+        let some: Vec<u64> = [i for i in 0..c.events.len() if c.events[i].date == id]
+        some.sort_by() { p, q => if c.events[p].time < c.events[q].time { .Less } else if c.events[p].time > c.events[q].time { .Greater } else { .Equal } }
+        for k in 0..some.len() {
+            let at_ = Area { x: cell.x + 3.0, y, w: cell.w - 6.0, h: 16.0 * f }
+            // The last row says how many there are more.
+            if k + 1 < some.len() && y + 35.0 * f > cell.bottom() || y + 17.0 * f > cell.bottom() { out.push(Part { kind: .More, id: id.clone(), index: some.len() - k, at: at_ }); break }
+            out.push(Part { kind: .Event, id: c.events[some[k]].id.clone(), up: id.clone(), index: some[k], at: at_ })
+            y += 18.0 * f
         }
         out.push(Part { kind: .Day, id: move id, at: cell })
     }
@@ -170,9 +227,9 @@ pub fn calendar_parts(c: whiteboard.canvas.Calendar, a: Area, today: i64) -> Vec
 
 pub fn parts_of(i: whiteboard.canvas.Item, today: i64) -> Vec<Part> {
     let a = area_of(i.place)
-    if i.kanban is .Some(k) { return kanban_parts(k, a) }
-    if i.mindmap is .Some(m) { return mind_parts(m, a) }
-    if i.calendar is .Some(c) { return calendar_parts(c, a, today) }
+    if i.kanban is .Some(k) { return kanban_parts(k, a, factor(i.look)) }
+    if i.mindmap is .Some(m) { return mind_parts(m, a, factor(i.look)) }
+    if i.calendar is .Some(c) { return calendar_parts(c, a, today, factor(i.look)) }
     []
 }
 

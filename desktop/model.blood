@@ -4,7 +4,7 @@ namespace whiteboard_app
 @derive(Copy, Eq) pub enum Page { Home, Board }
 @derive(Copy, Eq) pub enum Shelf { Recent, Starred, Templates, Trash }
 @derive(Copy, Eq) pub enum Tool { Select, Hand, Sticky, Text, Shape, Line, Pen, Marker, Eraser, Frame, Comment, Emoji, Mindmap, Kanban, Calendar, Document }
-@derive(Copy, Eq) pub enum Panel { None, Comments, Versions, Share, Help }
+@derive(Copy, Eq) pub enum Panel { None, Comments, Versions, Share, Help, Format }
 /// The small windows of the toolbars.
 @derive(Copy, Eq) pub enum Pop { None, Shapes, Emoji, Fill, Edge, Ink, More, Timer, Vote, Color }
 
@@ -12,22 +12,24 @@ namespace whiteboard_app
     Undo, Redo, Copy, Cut, Paste, Duplicate, Delete, SelectAll, Front, Back, Group, Ungroup, Lock,
     Left, Center, Right, Top, Middle, Bottom, SpreadX, SpreadY,
     Larger, Smaller, Bold, WordsLeft, WordsCenter, WordsRight, Dash, Thicker, Thinner, Fainter,
-    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, Slide, Direction, View, Export, Star, Minimap, Grid,
+    Route, StartCap, EndCap, Fit, FitSelection, ZoomIn, ZoomOut, ZoomFull, Edit, EditLarge, Daughter, Peer, PeerAbove, Outward, Earlier, Later, Fold, Slide, Direction, View, Export, Star, Minimap, Grid, Format,
 }
 
 /// What a text that is typed belongs to.
-@derive(Copy, Eq) pub enum Field { Text, Name, Title, Column, Card, Node, Event, Label }
+@derive(Copy, Eq) pub enum Field { Text, Name, Title, Column, Card, Node, Event, Label, Notes }
 
 pub enum Msg {
     Reload
     Tick { turn: u64 }
     Shade
+    Settings { open: bool }
+    Prefer { edit: whiteboard.users.PreferencesEdit }
     Dismiss { key: str }
     // Home
     Shelve { shelf: Shelf }
     Space { sid: str }
     Search { text: str }
-    Make { template: u64 }
+    Make { template: whiteboard.board.TemplateName }
     Open { sid: str }
     Star { sid: str }
     CopyBoard { sid: str }
@@ -48,7 +50,22 @@ pub enum Msg {
     Write { change: ui.FieldChange }
     WriteLine { text: str }
     Written
+    /// Bold, a list and so on, for what is selected in the text.
+    Restyle { how: Style }
+    /// The text that is typed, in a large window with a preview.
+    Large
+    /// Keeps the words of a node, and makes the next one.
+    WrittenThen { act: Act }
     Unwritten
+    // The panel of properties
+    Set { set: Set }
+    FillIn { slot: Slot, text: str }
+    FilledIn
+    NotFilled
+    PutIn { slot: Slot, text: str }
+    /// So many steps more or less.
+    Nudge { slot: Slot, by: f64 }
+    Notes
     Rename
     // Together
     Show { panel: Panel }
@@ -57,6 +74,9 @@ pub enum Msg {
     Settle { sid: str, done: bool }
     Unsay { sid: str }
     GoTo { x: f64, y: f64 }
+    /// One vote more of mine for what is selected; after the last one none.
+    Vote
+    React
     VoteStart
     VoteStop
     Timer { seconds: u32 }
@@ -86,7 +106,7 @@ pub enum Grip {
 }
 
 /// A text that is being typed. `area` is for more lines, `line` for one.
-pub struct Writing { pub sid: str, pub field: Field, pub part: str = "", pub area: hero.TextAreaState, pub line: str = "", pub at: Area }
+pub struct Writing { pub sid: str, pub field: Field, pub part: str = "", pub area: hero.TextAreaState, pub line: str = "", pub at: Area, pub large: bool = false }
 
 pub struct State {
     pub theme: hero.theme.Theme
@@ -101,11 +121,14 @@ pub struct State {
     pub client: str
     pub now: i64 = 0
     pub me: Option<whiteboard.users.User> = .None
+    pub likes: whiteboard.users.Preferences = whiteboard.users.Preferences { user_sid: "" }
+    pub settings: bool = false
     pub page: Page = .Home
     pub notices: Vec<hero.Toast> = []
     pub notice: u64 = 0
     // Home
     pub shelf: Shelf = .Recent
+    pub starts: Vec<whiteboard.board.Template> = []
     pub space: str = ""
     pub search: str = ""
     pub spaces: Vec<whiteboard.board.Workspace> = []
@@ -139,6 +162,7 @@ pub struct State {
     pub before_lines: Vec<whiteboard.canvas.Connector> = []
     pub snap: Snap = Snap {}
     pub writing: Option<Writing> = .None
+    pub draft: Option<Draft> = .None
     pub undo: Vec<whiteboard.canvas.Change> = []
     pub redo: Vec<whiteboard.canvas.Change> = []
     pub clip: Vec<whiteboard.canvas.Item> = []
@@ -160,6 +184,9 @@ pub struct State {
     pub say_at: Option<(str, Spot)> = .None
     /// The slide that is shown, from 0; `none` when it is no presentation.
     pub slide: Option<u64> = .None
+    /// An export that waits to be written to a file.
+    pub file: Option<str> = .None
+    pub home: str = ""
     pub turn: u64 = 0
     pub ticks: u64 = 0
 }
@@ -212,7 +239,7 @@ pub fn State.end_spot(s: State, e: whiteboard.canvas.ConnectorEnd, other: whiteb
     (side_spot(p, side), side)
 }
 
-pub fn State.line_route(s: State, l: whiteboard.canvas.Connector) -> Vec<Spot> { route(s.end_spot(l.r#from, l.to), s.end_spot(l.to, l.r#from), l.route) }
+pub fn State.line_route(s: State, l: whiteboard.canvas.Connector) -> Vec<Spot> { through(s.end_spot(l.r#from, l.to), s.end_spot(l.to, l.r#from), l.bends, l.route) }
 
 pub fn State.hit_line(s: State, p: Spot) -> Option<u64> {
     let near = 7.0 / s.cam.zoom
@@ -245,7 +272,8 @@ pub fn State.open_vote(s: State) -> Option<whiteboard.talk.Vote> { for v in s.ta
 
 /// The field that is typed in gets the keys, and else the board.
 pub fn board_id() -> ui.Id { ui.key("root").child("board").child("canvas") }
-pub fn area_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("area").child("edit") }
+pub fn area_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("area") }
+pub fn large_id() -> ui.Id { ui.key("root").child("board").child("large").child("place").child("panel").child("both").child("area") }
 pub fn line_id() -> ui.Id { ui.key("root").child("board").child("writing").child("place").child("line").child("edit") }
 
 pub const PAPERS: [str; 10] = ["#fff3a3", "#ffd6a5", "#ffb3ba", "#f9c6e0", "#d9c8ff", "#bcd9ff", "#b5ead7", "#d8f5a2", "#ffffff", "#e5e7eb"]

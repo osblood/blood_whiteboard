@@ -192,7 +192,7 @@ pub fn carried_in(x: Area, was: Area, now: Area) -> Area {
 }
 
 /// How far to shift so that an edge or the middle meets that of another, and the lines that show it.
-pub struct Snap { pub dx: f64 = 0.0, pub dy: f64 = 0.0, pub at_x: Option<f64> = .None, pub at_y: Option<f64> = .None }
+@derive(Copy) pub struct Snap { pub dx: f64 = 0.0, pub dy: f64 = 0.0, pub at_x: Option<f64> = .None, pub at_y: Option<f64> = .None }
 
 pub fn snap(a: Area, others: Vec<Area>, near: f64) -> Snap {
     let out = Snap {}
@@ -258,6 +258,32 @@ pub fn route(a: (Spot, whiteboard.canvas.Side), b: (Spot, whiteboard.canvas.Side
             out
         }
     }
+}
+
+/// The same through its bends, one piece after the other. A curve goes straight on at a bend.
+pub fn through(a: (Spot, whiteboard.canvas.Side), b: (Spot, whiteboard.canvas.Side), bends: Vec<whiteboard.canvas.Bend>, how: whiteboard.canvas.LineRoute) -> Vec<Spot> {
+    if bends.len() == 0 { return route(a, b, how) }
+    let (p, _) = a
+    let (q, _) = b
+    let stops: Vec<Spot> = [p]
+    for x in bends { stops.push(Spot { x: x.x, y: x.y }) }
+    stops.push(q)
+    if how == .Straight { return stops }
+    let out: Vec<Spot> = [p]
+    for i in 1..stops.len() {
+        let (u, w) = (stops[i - 1], stops[i])
+        if how == .Elbow { if u.x != w.x && u.y != w.y { out.push(Spot { x: w.x, y: u.y }) }; out.push(w); continue }
+        let (before, after) = (if i > 1 { stops[i - 2] } else { u }, if i + 1 < stops.len() { stops[i + 1] } else { w })
+        for n in 1..=12u64 {
+            let t = n.to_f64() / 12.0
+            out.push(Spot { x: bent(before.x, u.x, w.x, after.x, t), y: bent(before.y, u.y, w.y, after.y, t) })
+        }
+    }
+    out
+}
+/// Catmull-Rom: from `b` to `c`, coming from `a` and going on to `d`.
+priv fn bent(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
+    0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t)
 }
 
 /// The middle of a line of points, along its length: where its label stands.

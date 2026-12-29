@@ -13,6 +13,8 @@ Package {
         Dep { name: "hero.theme" }
         Dep { name: "hero" }
         Dep { name: "rpcbin" }
+        Dep { name: "md", source: .Blood }
+        Dep { name: "trackpad", allow_ffi: true }
         Dep { name: "command_line" }
         Dep { name: "ui_debug" }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }

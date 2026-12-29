@@ -1,0 +1,69 @@
+/// A board as a program in hflow: what is written. That hero_reflex runs it is in integration_test/flow_test.py.
+namespace whiteboard
+
+test "a text is quoted so that CEL reads the same" {
+    assert quoted("It's \\ \"so\"\n\t{{x}} é") == "'It\\'s \\\\ \"so\"\\n\\t{{x}} é'"
+    assert quoted("") == "''" && quoted("\u{1}") == "'\\x01'"
+}
+
+test "a row keeps every default that is not empty, and leaves out what is" {
+    let i = whiteboard.canvas.Item { board_sid: "", kind: .Sticky, sid: .Some("abcd"), place: whiteboard.canvas.Place { x: 1.5 }, look: whiteboard.canvas.Look { opacity: 0.0 } }
+    let text = as_literal(i)
+    assert text.contains("place={x=1.5}") && text.contains("opacity=0") && text.contains("stroke_width=2") && text.contains("font_size=16") && text.contains("align='center'")
+    assert !text.contains("abcd") && !text.contains("locked") && !text.contains("kanban")
+}
+
+test "a program makes the board, all on it, and what was said" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ Ann's \"plan\" 2027", "")?.sid)
+        let made = drawn(b)?
+        let first = sid_of_row(whiteboard.talk.TalkApi.comment_add(said_on(b, sid_of(made.items[0]), "", "why?"))?.sid)
+        let _ = whiteboard.talk.TalkApi.comment_add(said_on(b, "", first, "because"))?
+        let text = whiteboard.board.BoardApi.board_save(b)?
+        for part in ["flow whiteboard_test_ann_s_plan_2027 \"test_ Ann's 'plan' 2027\"", "input name: string = 'test_ Ann\\'s \"plan\" 2027'", "add_items=[", "add_connectors=[line_1]", "item_sid='new:", "parent_sid='new:0'", "talk_load(", "on fail", "output board_sid"] {
+            if !text.contains(part) { fail store.refused("not there: $part") }
+        }
+        // Nothing of this place goes along.
+        for i in made.items { assert !text.contains("item_sid='${sid_of(i)}'") && !text.contains("frame_sid='${sid_of(i)}'") && !text.contains(" sid='${sid_of(i)}'") }
+    } }
+}
+
+test "of an open vote a program has only the ballots of who saves" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        let ann = person("aa11")
+        assert follow_link(ann, link(b, .Commenter, "")?, "") == b
+        let v = provide { rpcbin.Caller.Is(the_box()) } { provide { AllDomains } { sid_of_row(whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: b.clone(), title: "v" })?.sid) } }
+        provide { rpcbin.Caller.Is(ann) } { provide { AllDomains } { let _ = whiteboard.talk.TalkApi.vote_cast(whiteboard.talk.VoteCast { vote_sid: v.clone(), item_sid: sid_of(made.items[0]), count: 2 })? } }
+        provide { rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+            assert !whiteboard.board.BoardApi.board_save(b)?.contains("ballots=")
+            let _ = whiteboard.talk.TalkApi.vote_close(v)?
+            assert whiteboard.board.BoardApi.board_save(b)?.contains("ballots=[{")
+        } }
+    }
+}
+
+test "what was said comes back with who said it, and a key that is not known here is made" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        let me = whiteboard.users.UsersApi.me()?.sid ?? ""
+        let r = whiteboard.talk.TalkLoad { board_sid: b.clone(), item_sids: [sid_of(i) for i in made.items] }
+        r.people = [whiteboard.talk.Person { sid: "p1", name: "Ann", color: "#112233", identity: "user:aa99" }, whiteboard.talk.Person { sid: "p2", name: "Box", color: "#112233", identity: "box" }]
+        r.comments = [whiteboard.talk.Comment { board_sid: "", item_sid: "new:1", text: "one", author: "p1", resolved: true, size: 2.0 }, whiteboard.talk.Comment { board_sid: "", parent_sid: "new:0", text: "two", author: "p2" }]
+        r.reactions = [whiteboard.talk.Reaction { board_sid: "", item_sid: "new:0", emoji: "🎉", author: "p1" }]
+        r.votes = [whiteboard.talk.Vote { board_sid: "", title: "v", votes_each: 3, state: .Closed, ballots: [whiteboard.talk.Ballot { user_sid: "p1", item_sid: "new:0", count: 2 }] }]
+        let t = whiteboard.talk.TalkApi.talk_load(r)?
+        assert t.comments.len() == 2 && t.comments[0].resolved && t.comments[0].size == 2.0 && t.comments[0].item_sid == sid_of(made.items[1])
+        assert t.comments[1].parent_sid == (t.comments[0].sid ?? "") && t.comments[1].author == me
+        let .Some(ann) = store.find<whiteboard.users.User>(t.comments[0].author)? else { fail store.refused("no Ann") }
+        assert ann.name == "Ann" && ann.identity == "user:aa99"
+        assert t.reactions[0].author == t.comments[0].author && t.votes[0].ballots[0].count == 2 && t.votes[0].ballots[0].item_sid == sid_of(made.items[0])
+        r.comments[0].item_sid = "new:99"
+        assert why(try whiteboard.talk.TalkApi.talk_load(r)).contains("new:99")
+    } }
+}

@@ -1,0 +1,24 @@
+namespace whiteboard_app
+
+priv fn map_of(all: Vec<(str, str)>) -> Vec<whiteboard.canvas.MindmapNode> { [whiteboard.canvas.MindmapNode { id: x.0.clone(), parent: x.1.clone(), text: x.0.clone() } for x in all] }
+priv fn told(nodes: Vec<whiteboard.canvas.MindmapNode>) -> str { std.text.join(["${n.id}<${n.parent}" for n in nodes], " ") }
+priv fn moved(k: u64, act: Act) -> str { if moved_node(map_of([("r", ""), ("a", "r"), ("b", "r"), ("a1", "a"), ("a2", "a")]), k, act) is .Some(n) { told(n) } else { "no" } }
+
+test "a node goes a level out, right after the one it hung under" {
+    assert moved(3, .Outward) == "r< a<r a1<r b<r a2<a"
+    assert moved(1, .Outward) == "no"
+    assert moved(0, .Outward) == "no"
+}
+
+test "a node changes places with its peer, and stops at the ends" {
+    assert moved(2, .Earlier) == "r< b<r a<r a1<a a2<a"
+    assert moved(1, .Earlier) == "no"
+    assert moved(3, .Later) == "r< a<r b<r a2<a a1<a"
+    assert moved(4, .Later) == "no"
+}
+
+test "a new node stands where it is put" {
+    let x = whiteboard.canvas.MindmapNode { id: "n", parent: "r", text: "n" }
+    assert told(with_node(map_of([("r", ""), ("a", "r"), ("b", "r")]), 2, x)) == "r< a<r n<r b<r"
+    assert told(with_node(map_of([("r", "")]), 1, x)) == "r< n<r"
+}

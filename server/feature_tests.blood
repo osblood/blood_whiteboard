@@ -1,0 +1,78 @@
+/// What the first hero_whiteboard could do and a board needs besides its items.
+namespace whiteboard
+
+test "a board begins with each template, and has what the template says" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let all = whiteboard.board.BoardApi.templates()?
+        assert all.len() == 6
+        for t in all {
+            let b = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { template: t.name })?
+            let now = opened(the_box(), b.sid ?? "")?
+            let want = whiteboard.board.from_template(t.name)
+            assert now.items.len() == want.items.len() && now.connectors.len() == want.connectors.len()
+            // What is in a frame there is in one here.
+            assert (now.items.count() { i => i.frame_sid != "" }) == (want.items.count() { i => i.frame_sid != "" })
+            assert b.name == (if t.name == .Blank { "Untitled Board" } else { t.title.clone() })
+        }
+        let a = sid_of_row(new_board("test_ a", "")?.sid)
+        assert why(try whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { from_sid: a, template: .Kanban })).contains("not together")
+    } }
+}
+
+test "the settings of a part change and its content stays" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let c = step(b)
+        c.add_items = [item(.Kanban, "k", ""), item(.Mindmap, "m", ""), item(.Calendar, "c", ""), item(.Sticky, "s", "")]
+        let made = whiteboard.canvas.CanvasApi.canvas_change(c)?
+        let (kanban, map, calendar) = (sid_of(made.items[0]), sid_of(made.items[1]), sid_of(made.items[2]))
+        let k = whiteboard.canvas.CanvasApi.kanban_edit(whiteboard.canvas.KanbanEdit { item_sid: kanban.clone(), title: .Some("Work"), compact: .Some(true), card_height: .Some(60.0) })?
+        assert k.text == "Work" && (k.kanban is .Some(x) && x.compact && !x.tinted && x.card_height == 60.0 && x.columns.len() == 3)
+        let m = whiteboard.canvas.CanvasApi.mindmap_edit(whiteboard.canvas.MindmapEdit { item_sid: map.clone(), direction: .Some(.Down), branches: .Some(.Elbow), node_width: .Some(200.0), spacing: .Some(1.5) })?
+        assert m.text == "m" && (m.mindmap is .Some(x) && x.direction == .Down && x.branches == .Elbow && x.node_width == 200.0 && x.spacing == 1.5 && x.nodes.len() == 1)
+        let d = whiteboard.canvas.CanvasApi.calendar_edit(whiteboard.canvas.CalendarEdit { item_sid: calendar.clone(), r#view: .Some(.Week), date: .Some("2026-12-31"), sunday_first: .Some(true), weekends_hidden: .Some(true), week_numbers: .Some(true) })?
+        assert d.calendar is .Some(x) && x.r#view == .Week && x.date == "2026-12-31" && x.sunday_first && x.weekends_hidden && x.week_numbers
+        assert why(try whiteboard.canvas.CanvasApi.kanban_edit(whiteboard.canvas.KanbanEdit { item_sid: map.clone() })).contains("no kanban")
+        assert why(try whiteboard.canvas.CanvasApi.mindmap_edit(whiteboard.canvas.MindmapEdit { item_sid: calendar })).contains("no mindmap")
+        assert why(try whiteboard.canvas.CanvasApi.calendar_edit(whiteboard.canvas.CalendarEdit { item_sid: sid_of(made.items[3]) })).contains("no calendar")
+        assert why(try whiteboard.canvas.CanvasApi.kanban_edit(whiteboard.canvas.KanbanEdit { item_sid: kanban, card_height: .Some(5.0) })).contains("card_height")
+    } }
+}
+
+test "bends, a theme and a background go along with a copy and an export" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let made = drawn(b)?
+        let c = step(b)
+        c.edit_connectors = [whiteboard.canvas.ConnectorEdit { sid: sid_of_row(made.connectors[0].sid), bends: .Some([whiteboard.canvas.Bend { x: 5.0, y: 6.0 }]) }]
+        let _ = whiteboard.canvas.CanvasApi.canvas_change(c)?
+        let _ = whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: b.clone(), background: .Some(whiteboard.board.Background { theme: .Ocean, image: "https://example.com/a.png" }) })?
+        let copy = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { from_sid: b.clone() })?
+        let read = whiteboard.board.BoardApi.board_import(whiteboard.board.BoardImport { workspace_sid: "", name: "", document: whiteboard.board.BoardApi.board_export(b)? })?
+        for x in [copy, read] {
+            assert x.background.theme == .Ocean && x.background.image == "https://example.com/a.png"
+            let l = opened(the_box(), x.sid ?? "")?.connectors[0].clone()
+            assert l.bends.len() == 1 && l.bends[0].x == 5.0 && l.bends[0].y == 6.0
+        }
+    } }
+}
+
+test "an emoji flies over the board, and nothing of it is kept" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let x = whiteboard.session.SessionApi.burst(whiteboard.session.BurstSay { board_sid: b.clone(), emoji: "🎉" })?
+        assert x.emoji == "🎉" && x.user_sid != ""
+        assert Telling.told().any() { n => n.name == "burst" && n.board == b && n.json.contains("🎉") }
+        assert whiteboard.talk.TalkApi.talk_open(b)?.reactions.len() == 0
+        let all = whiteboard.session.SessionApi.presence_say(whiteboard.session.PresenceSay { board_sid: b.clone(), client: "t", x: 0.0, y: 0.0, view_x: 0.0, view_y: 0.0, presenting: true, slide: 3 })?
+        assert all[0].slide == 3
+        let c = sid_of_row(whiteboard.talk.TalkApi.comment_add(said_on(b, "", "", "pin"))?.sid)
+        let e = whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: c.clone(), size: .Some(2.0), rotation: .Some(30.0) })?
+        assert e.size == 2.0 && e.rotation == 30.0
+        assert why(try whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: c.clone(), size: .Some(9.0) })).contains("size")
+    } }
+}

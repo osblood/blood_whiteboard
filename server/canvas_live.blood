@@ -158,9 +158,12 @@ priv fn edited_connector(x: Connector, e: ConnectorEdit) -> Connector {
     if e.r#from is .Some(v) { c.r#from = v.clone() }
     if e.to is .Some(v) { c.to = v.clone() }
     if e.route is .Some(v) { c.route = v }
+    if e.bends is .Some(v) { c.bends = v.clone() }
     if e.label is .Some(v) { c.label = v.clone() }
     if e.stroke is .Some(v) { c.stroke = v.clone() }
     if e.stroke_width is .Some(v) { c.stroke_width = v }
+    if e.font_size is .Some(v) { c.font_size = v }
+    if e.text_color is .Some(v) { c.text_color = v.clone() }
     if e.dash is .Some(v) { c.dash = v }
     if e.z is .Some(v) { c.z = v }
     c
@@ -247,6 +250,42 @@ pub layer CanvasApi.Live: CanvasApi needs { whiteboard.Work } {
             revision, items: [i.clone() for i in store.rows_of<Item>(items)? if i.removed_at is .None],
             connectors: [c.clone() for c in store.rows_of<Connector>(connectors)? if c.removed_at is .None], removed_items, removed_connectors,
         }
+    }
+    fn kanban_edit(req: KanbanEdit) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        let .Some(old) = i.kanban else { fail store.refused("item `${req.item_sid}` is no kanban") }
+        let k = old.clone()
+        if req.title is .Some(v) { i.text = v.clone() }
+        if req.compact is .Some(v) { k.compact = v }
+        if req.tinted is .Some(v) { k.tinted = v }
+        if req.card_height is .Some(v) { k.card_height = v }
+        i.kanban = .Some(k)
+        save_part(i)?
+    }
+    fn mindmap_edit(req: MindmapEdit) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        let .Some(old) = i.mindmap else { fail store.refused("item `${req.item_sid}` is no mindmap") }
+        let m = old.clone()
+        if req.title is .Some(v) { i.text = v.clone() }
+        if req.direction is .Some(v) { m.direction = v }
+        if req.branches is .Some(v) { m.branches = v }
+        if req.node_width is .Some(v) { m.node_width = v }
+        if req.spacing is .Some(v) { m.spacing = v }
+        i.mindmap = .Some(m)
+        save_part(i)?
+    }
+    fn calendar_edit(req: CalendarEdit) -> Item fails { rpcbin.Fault } {
+        let i = part_of(req.item_sid)?
+        let .Some(old) = i.calendar else { fail store.refused("item `${req.item_sid}` is no calendar") }
+        let c = old.clone()
+        if req.title is .Some(v) { i.text = v.clone() }
+        if req.r#view is .Some(v) { c.r#view = v }
+        if req.date is .Some(v) { c.date = v.clone() }
+        if req.sunday_first is .Some(v) { c.sunday_first = v }
+        if req.weekends_hidden is .Some(v) { c.weekends_hidden = v }
+        if req.week_numbers is .Some(v) { c.week_numbers = v }
+        i.calendar = .Some(c)
+        save_part(i)?
     }
     fn card_put(req: CardPut) -> Item fails { rpcbin.Fault } {
         let i = part_of(req.item_sid)?

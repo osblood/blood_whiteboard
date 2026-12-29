@@ -1,0 +1,652 @@
+/// The hand and the keys: what a press, a pull and a release do with each tool, and every action by name.
+namespace whiteboard_app
+
+pub fn take(mut s: State, tool: Tool) {
+    s.tool = tool
+    s.pop = if tool == .Emoji && s.pop != .Emoji { s.pop } else { .None }
+    s.menu = .None
+    if tool != .Select { s.sel = []; s.sel_lines = []; s.part = "" }
+}
+
+/// All that is taken along with these: their groups, and what stands in their frames.
+pub fn State.family(s: State, sids: Vec<str>) -> Vec<str> {
+    let out = sids.clone()
+    let grew = true
+    while grew {
+        grew = false
+        let groups: Vec<str> = [i.group.clone() for i in s.items if i.group != "" && out.contains(sid_of(i.sid))]
+        for i in s.items { let sid = sid_of(i.sid); if !out.contains(sid) && ((i.group != "" && groups.contains(i.group)) || (i.frame_sid != "" && out.contains(i.frame_sid))) { out.push(sid.clone()); grew = true } }
+    }
+    out
+}
+
+priv fn State.group_of(s: State, sid: str) -> Vec<str> {
+    let .Some(n) = s.item_at(sid) else { return [] }
+    let g = s.items[n].group.clone()
+    if g == "" { return [sid.clone()] }
+    [sid_of(i.sid) for i in s.items if i.group == g]
+}
+
+pub fn point(mut s: State, e: ui.InputEvent, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    settle_view(mut s, ui.Size { w: e.rect.w, h: e.rect.h })
+    let p = s.cam.to_board(e.x - e.rect.x, e.y - e.rect.y)
+    match e.kind {
+        .Down { button, clicks } => {
+            s.pointer = p
+            written(mut s)?
+            s.pop = .None
+            let had_menu = s.menu is .Some(_)
+            s.menu = .None
+            if s.slide is .Some(_) { return }
+            if button is .Middle || s.space_down || s.tool == .Hand { s.grip = .Pan { x: e.x, y: e.y, cam: s.cam }; return }
+            if button is .Right {
+                if s.hit(p) is .Some(n) { if !s.sel.contains(sid_of(s.items[n].sid)) { s.sel = s.group_of(sid_of(s.items[n].sid)); s.sel_lines = [] } } else if s.hit_line(p) is .Some(n) { s.sel = []; s.sel_lines = [sid_of(s.lines[n].sid)] }
+                s.menu = .Some((e.x, e.y))
+                return
+            }
+            let _ = had_menu
+            press(mut s, p, clicks, e.mods)?
+        }
+        .Move => { pull(mut s, p, e); s.pointer = p }
+        .Up { .. } => { s.pointer = p; release(mut s, p, mut cmds)? }
+        .Cancel => { forget(mut s); s.grip = .None }
+        .Wheel { dx, dy, .. } => {
+            if s.slide is .Some(_) { return }
+            // `dy` counts down the page: up is larger. A mouse says less at once than fingers do, so no step is too large.
+            if e.mods.cmd || e.mods.ctrl || (s.likes.scroll_zooms && !e.mods.shift) {
+                let by = std.f64.max(-25.0, std.f64.min(25.0, dy.to_f64()))
+                s.cam = s.cam.zoomed(s.cam.zoom * std.f64.exp(by * -0.01), e.x - e.rect.x, e.y - e.rect.y)
+                return
+            }
+            let (x, y) = if e.mods.shift && dx == 0.0 { (dy, dx) } else { (dx, dy) }
+            let way = if s.likes.scroll_reversed { -1.0 } else { 1.0 }
+            s.cam.x += x.to_f64() * way / s.cam.zoom
+            s.cam.y += y.to_f64() * way / s.cam.zoom
+        }
+        .Key { key, .. } => pressed(mut s, key, e.mods, mut cmds)?
+        .KeyUp { key } => if key is .Space { s.space_down = false }
+        .Text { text } => typed(mut s, text, mut cmds)?
+        _ => ()
+    }
+}
+
+priv fn press(mut s: State, p: Spot, clicks: u32, mods: ui.Mods) needs { All } fails { rpcbin.Fault } {
+    match s.tool {
+        .Select => ()
+        .Pen | .Marker => { s.grip = .Draw { points: [p] }; return }
+        .Eraser => { s.grip = .Erase { gone: [] }; return }
+        .Line => { s.grip = .Line { start: s.end_at(p), to: p }; return }
+        .Comment => { let item = if s.hit(p) is .Some(n) { sid_of(s.items[n].sid) } else { "" }; let q = if s.item_at(item) is .Some(n) { Spot { x: p.x - s.items[n].place.x, y: p.y - s.items[n].place.y } } else { p }; s.say_at = .Some((item, q)); s.panel = .Comments; s.tool = .Select; return }
+        _ => { s.grip = .Make { a: p, b: p }; return }
+    }
+    // The points around what is selected come first: they lie over all else.
+    let far = 9.0 / s.cam.zoom
+    if s.sel_lines.len() == 1 && s.line_at(s.sel_lines[0]) is .Some(n) {
+        let r = s.line_route(s.lines[n])
+        let sid = s.sel_lines[0].clone()
+        for first in [true, false] { if apart(p, if first { r[0] } else { r[r.len() - 1] }) <= far { s.grip = .End { sid: move sid, first, to: p }; return } }
+    }
+    // Around the node of a mindmap there are none: there one makes nodes.
+    if s.selected_area() is .Some(a) && !s.any_locked() && s.node() is .None {
+        let turn = if s.one() is .Some(n) { s.items[n].place.rotation } else { 0.0 }
+        let q = turned(p, a.middle(), 0.0 - turn)
+        let sids = s.family(s.sel)
+        if s.one() is .Some(_) && apart(q, handle(a, 8, 30.0 / s.cam.zoom)) <= far { begin(mut s, sids, []); s.grip = .Turn { about: a.middle() }; return }
+        for n in 0..8u64 { if apart(q, handle(a, n, 0.0)) <= far { begin(mut s, sids, []); s.grip = .Size { n, at: p, was: a }; return } }
+        // From the dots beside an item a line is drawn.
+        if s.one() is .Some(_) { for side in [whiteboard.canvas.Side.Top, .Right, .Bottom, .Left] { if apart(q, dot_of(a, side, 20.0 / s.cam.zoom)) <= far { s.grip = .Line { start: whiteboard.canvas.ConnectorEnd { item_sid: s.sel[0].clone(), side }, to: p }; return } } }
+    }
+    if s.hit(p) is .Some(n) {
+        let sid = sid_of(s.items[n].sid)
+        if clicks >= 2 { write_in(mut s, n, .Some(p)); return }
+        if mods.shift || mods.cmd {
+            let all = s.group_of(sid)
+            if s.sel.contains(sid) { s.sel = [x.clone() for x in s.sel if !all.contains(x)] } else { for x in all { s.sel.push(x.clone()) } }
+            return
+        }
+        let known = s.sel.contains(sid)
+        if !known { s.sel = s.group_of(sid); s.sel_lines = []; s.part = "" }
+        if known || s.items[n].kind is .Mindmap | .Kanban | .Calendar { if press_part(mut s, n, p)? { return } }
+        if s.any_locked() { return }
+        begin(mut s, s.family(s.sel), [])
+        s.grip = .Move { at: p, moved: false }
+        return
+    }
+    if s.hit_line(p) is .Some(n) {
+        if clicks >= 2 { write_label(mut s, n); return }
+        let sid = sid_of(s.lines[n].sid)
+        if mods.shift || mods.cmd { if s.sel_lines.contains(sid) { s.sel_lines = [x.clone() for x in s.sel_lines if x != sid] } else { s.sel_lines.push(sid) } } else { s.sel = []; s.sel_lines = [sid] }
+        return
+    }
+    if clicks >= 2 {
+        // On the empty board a text begins.
+        let made = blank(.Text, Area { x: p.x, y: p.y - 16.0, w: 220.0, h: 34.0 })
+        put_text(mut s, move made)?
+        return
+    }
+    if !mods.shift { s.sel = []; s.sel_lines = []; s.part = "" }
+    s.grip = .Around { a: p, b: p, add: mods.shift }
+}
+
+pub fn dot_of(a: Area, side: whiteboard.canvas.Side, far: f64) -> Spot {
+    let m = a.middle()
+    match side { .Top => Spot { x: m.x + far * 1.6, y: a.y - far }, .Right => Spot { x: a.right() + far, y: m.y }, .Bottom => Spot { x: m.x, y: a.bottom() + far }, _ => Spot { x: a.x - far, y: m.y } }
+}
+
+priv fn State.any_locked(s: State) -> bool { s.items.any() { i => i.locked && s.sel.contains(sid_of(i.sid)) } }
+
+/// True: the press was for something in the item.
+priv fn press_part(mut s: State, n: u64, p: Spot) -> bool needs { All } fails { rpcbin.Fault } {
+    let i = s.items[n].clone()
+    if i.locked { return false }
+    let sid = sid_of(i.sid)
+    let .Some(x) = part_at(i, p, s.today()) else { return false }
+    match x.kind {
+        .Node => { s.part = x.id.clone(); false }
+        .Fold => { begin(mut s, [sid], []); if s.items[n].mindmap.take() is .Some(m) { m.nodes[x.index].collapsed = !m.nodes[x.index].collapsed; refit(mut s.items[n], move m) }; settle(mut s)?; true }
+        .Card => { s.part = x.id.clone(); s.grip = .Card { item: sid, card: x.id.clone(), at: p, moved: false }; true }
+        .AddCard => {
+            begin(mut s, [sid.clone()], [])
+            let id = "c${s.now}-${s.undo.len()}"
+            if s.items[n].kanban.take() is .Some(k) { k.columns[x.index].cards.push(whiteboard.canvas.KanbanCard { id: id.clone(), title: "New card" }); s.items[n].kanban = .Some(move k) }
+            settle(mut s)?
+            s.part = id
+            if s.item_at(sid) is .Some(m) { write_in(mut s, m, .None); if s.writing.take() is .Some(w) { w.line = ""; s.writing = .Some(move w) } }
+            true
+        }
+        .AddColumn => { begin(mut s, [sid], []); if s.items[n].kanban.take() is .Some(k) { k.columns.push(whiteboard.canvas.KanbanColumn { id: "", title: "New column", color: "#8b5cf6" }); s.items[n].kanban = .Some(move k); s.items[n].place.width += 220.0 }; settle(mut s)?; true }
+        .Back | .Next => { begin(mut s, [sid], []); let today = s.today(); if s.items[n].calendar.take() is .Some(c) { c.date = calendar_step(c, if x.kind == .Next { 1 } else { -1 }, today); s.items[n].calendar = .Some(move c) }; settle(mut s)?; true }
+        // The item itself can still be moved by it.
+        .Column | .Event => { s.part = x.id.clone(); false }
+        .More => { begin(mut s, [sid], []); if s.items[n].calendar.take() is .Some(c) { c.r#view = .Day; c.date = x.id.clone(); s.items[n].calendar = .Some(move c) }; settle(mut s)?; true }
+        _ => { s.part = ""; false }
+    }
+}
+
+/// Puts a changed mindmap back in its item, which grows with it.
+pub fn refit(mut i: whiteboard.canvas.Item, move m: whiteboard.canvas.Mindmap) {
+    // The size of a node stays; a map with one level more is wider.
+    let k = if i.mindmap is .Some(old) { mind_scale(old, area_of(i.place), factor(i.look)) } else { 1.0 }
+    i.mindmap = .Some(move m)
+    grown_to_fit(mut i, k)
+}
+
+priv fn State.end_at(s: State, p: Spot) -> whiteboard.canvas.ConnectorEnd {
+    if s.hit(p) is .Some(n) { return whiteboard.canvas.ConnectorEnd { item_sid: sid_of(s.items[n].sid) } }
+    whiteboard.canvas.ConnectorEnd { x: p.x, y: p.y }
+}
+
+/// The hand moves. Only the copies change; nothing is asked before the release.
+priv fn pull(mut s: State, p: Spot, e: ui.InputEvent) {
+    let grip = std.mem.replace(mut s.grip, .None)
+    match move grip {
+        .None => ()
+        .Pan { x, y, cam } => { s.cam = Camera { x: cam.x - (e.x - x).to_f64() / cam.zoom, y: cam.y - (e.y - y).to_f64() / cam.zoom, zoom: cam.zoom }; s.grip = .Pan { x, y, cam } }
+        .Move { at: from_, moved } => {
+            let (dx, dy) = (p.x - from_.x, p.y - from_.y)
+            if !moved && std.f64.max(dx.abs(), dy.abs()) * s.cam.zoom < 3.0 { s.grip = .Move { at: from_, moved: false }; return }
+            if e.mods.shift { if dx.abs() > dy.abs() { dy = 0.0 } else { dx = 0.0 } }
+            let was: Option<Area> = .None
+            for b in s.before { let r = bounds(b.place); was = .Some(if was is .Some(a) { a.with(r) } else { r }) }
+            s.snap = Snap {}
+            if was is .Some(a) && !e.mods.cmd {
+                let to = Area { x: a.x + dx, y: a.y + dy, ..a }
+                let taken: Vec<str> = [sid_of(b.sid) for b in s.before]
+                let seen = s.cam.sees(s.room)
+                let others: Vec<Area> = [bounds(i.place) for i in s.items if !i.hidden && !taken.contains(sid_of(i.sid)) && i.kind != .Drawing && bounds(i.place).meets(seen)]
+                s.snap = snap(to, others, 6.0 / s.cam.zoom)
+                dx += s.snap.dx
+                dy += s.snap.dy
+            }
+            for k in 0..s.before.len() { if s.item_at(sid_of(s.before[k].sid)) is .Some(n) { s.items[n].place.x = s.before[k].place.x + dx; s.items[n].place.y = s.before[k].place.y + dy } }
+            s.grip = .Move { at: from_, moved: true }
+        }
+        .Size { n, at: from_, was } => {
+            let turn = if s.one() is .Some(k) { s.items[k].place.rotation } else { 0.0 }
+            let d = turned(Spot { x: p.x - from_.x, y: p.y - from_.y }, Spot { x: 0.0, y: 0.0 }, 0.0 - turn)
+            let keep = e.mods.shift || s.sel.len() > 1 || (s.items.any() { i => s.sel.contains(sid_of(i.sid)) && (i.kind == .Emoji || i.kind == .Mindmap || i.kind == .Image || i.kind == .Sticky) })
+            let now = pulled(was, n, d.x, d.y, keep, 12.0)
+            // A frame grows by itself: what is in it stays as it is.
+            for k in 0..s.before.len() {
+                let sid = sid_of(s.before[k].sid)
+                if !s.sel.contains(sid) { continue }
+                let to = carried_in(area_of(s.before[k].place), was, now)
+                if s.item_at(sid) is .Some(m) {
+                    s.items[m].place = placed(s.before[k].place, to)
+                    if s.before[k].drawing is .Some(old) { s.items[m].drawing = .Some(stretched(old, to.w / std.f64.max(was.w, 0.001), to.h / std.f64.max(was.h, 0.001))) }
+                }
+            }
+            s.grip = .Size { n, at: from_, was }
+        }
+        .Turn { about } => {
+            let a = std.f64.atan2(p.y - about.y, p.x - about.x) * 180.0 / std.f64.PI + 90.0
+            let step = if e.mods.shift { 15.0 } else { 1.0 }
+            let r = std.f64.floor(a / step + 0.5) * step
+            if s.one() is .Some(n) { s.items[n].place.rotation = if r.abs() < 2.0 { 0.0 } else { r } }
+            s.grip = .Turn { about }
+        }
+        .Around { a, add, .. } => s.grip = .Around { a, b: p, add }
+        .Draw { points } => { points.push(p); s.grip = .Draw { points: move points } }
+        .Erase { gone } => {
+            if s.hit(p) is .Some(n) { let sid = sid_of(s.items[n].sid); if !s.items[n].locked && s.items[n].kind != .Frame && !gone.contains(sid) { gone.push(sid) } }
+            s.grip = .Erase { gone: move gone }
+        }
+        .Make { a, .. } => s.grip = .Make { a, b: p }
+        .Line { start, .. } => s.grip = .Line { start: move start, to: p }
+        .End { sid, first, .. } => s.grip = .End { sid: move sid, first, to: p }
+        .Card { item, card, at: from_, moved } => s.grip = .Card { item: move item, card: move card, at: if moved { p } else { from_ }, moved: moved || apart(p, from_) * s.cam.zoom > 4.0 }
+    }
+}
+
+priv fn stretched(d: whiteboard.canvas.Drawing, kx: f64, ky: f64) -> whiteboard.canvas.Drawing {
+    let out = d.clone()
+    for n in 0..out.strokes.len() { for k in 0..out.strokes[n].points.len() { out.strokes[n].points[k] *= if k % 2 == 0 { kx } else { ky } } }
+    out
+}
+
+/// A text that is typed at once.
+priv fn put_text(mut s: State, move i: whiteboard.canvas.Item) needs { All } fails { rpcbin.Fault } {
+    i.z = s.top()
+    i.look.align = .Left
+    i.look.valign = .Top
+    i.look.font_size = 20.0
+    let sids = add(mut s, [move i], [])?
+    if s.item_at(sids[0]) is .Some(n) { write_in(mut s, n, .None) }
+}
+
+priv fn release(mut s: State, p: Spot, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    let grip = std.mem.replace(mut s.grip, .None)
+    s.snap = Snap {}
+    match move grip {
+        .None | .Pan { .. } => ()
+        .Move { moved, .. } => { if moved { home_in_frames(mut s) }; settle(mut s)? }
+        .Size { .. } | .Turn { .. } => settle(mut s)?
+        .Around { a, b, add } => {
+            let r = between(a, b)
+            if !add { s.sel = []; s.sel_lines = [] }
+            if std.f64.max(r.w, r.h) * s.cam.zoom < 3.0 { return }
+            for i in s.items {
+                let sid = sid_of(i.sid)
+                let taken = if i.kind == .Frame { r.holds(bounds(i.place)) } else { r.meets(bounds(i.place)) }
+                if taken && !i.hidden && !i.locked && !s.sel.contains(sid) { s.sel.push(sid) }
+            }
+            for n in 0..s.lines.len() { let l = s.line_route(s.lines[n]); if r.has(l[0]) && r.has(l[l.len() - 1]) { s.sel_lines.push(sid_of(s.lines[n].sid)) } }
+        }
+        .Draw { points } => {
+            let line = thinned(points, 0.7 / s.cam.zoom)
+            let box = Area { x: line[0].x, y: line[0].y, w: 0.0, h: 0.0 }
+            for q in line { box = box.with(Area { x: q.x, y: q.y, w: 0.0, h: 0.0 }) }
+            let i = blank(.Drawing, Area { w: std.f64.max(box.w, 1.0), h: std.f64.max(box.h, 1.0), ..box })
+            let flat: Vec<f64> = []
+            for q in line { flat.push(q.x - box.x); flat.push(q.y - box.y) }
+            i.drawing = .Some(whiteboard.canvas.Drawing { strokes: [whiteboard.canvas.Stroke { points: move flat }], highlighter: s.tool == .Marker })
+            i.look.stroke = s.pen.clone()
+            i.look.stroke_width = if s.tool == .Marker { 18.0 } else { 3.0 }
+            i.z = s.top()
+            let _ = add(mut s, [move i], [])?
+            s.sel = []
+        }
+        .Erase { gone } => if gone.len() > 0 { let _ = commit(mut s, whiteboard.canvas.Change { board_sid: "", remove_items: move gone }, s.items.clone(), s.lines.clone())? }
+        .Make { a, b } => make(mut s, a, b)?
+        .Line { start, .. } => {
+            let end = s.end_at(p)
+            s.tool = .Select
+            let from_spot = if s.item_at(start.item_sid) is .Some(n) { area_of(s.items[n].place).middle() } else { Spot { x: start.x, y: start.y } }
+            if (start.item_sid != "" && start.item_sid == end.item_sid) || (end.item_sid == "" && apart(from_spot, p) * s.cam.zoom < 8.0) { return }
+            end.cap = .Arrow
+            let _ = add(mut s, [], [whiteboard.canvas.Connector { board_sid: "", r#from: move start, to: move end }])?
+        }
+        .End { sid, first, .. } => {
+            let end = s.end_at(p)
+            begin(mut s, [], [sid.clone()])
+            if s.line_at(sid) is .Some(n) { if first { end.cap = s.lines[n].r#from.cap; s.lines[n].r#from = move end } else { end.cap = s.lines[n].to.cap; s.lines[n].to = move end } }
+            settle(mut s)?
+        }
+        .Card { item, card, moved, .. } => if moved && s.item_at(item) is .Some(n) {
+            let target: Option<(str, u64)> = .None
+            if s.items[n].kanban is .Some(k) {
+                for x in parts_of(s.items[n], 0) {
+                    if x.kind == .Column && x.at.has(p) { target = .Some((x.id.clone(), k.columns[x.index].cards.len())) }
+                }
+                if target is .Some((c, _)) { let c2 = c.clone(); let at_: u64 = 0; for x in parts_of(s.items[n], 0) { if x.kind == .Card && x.up == c2 && x.id != card && x.at.middle().y < p.y { at_ += 1 } }; target = .Some((c2, at_)) }
+            }
+            if target is .Some((column, at_)) { begin(mut s, [item.clone()], []); if s.items[n].kanban.take() is .Some(k) { s.items[n].kanban = .Some(card_moved(k, card, column, at_)) }; settle(mut s)? }
+        }
+    }
+    let _ = cmds.len()
+}
+
+/// What was let go over a frame belongs to it; what was taken out does not.
+priv fn home_in_frames(mut s: State) {
+    let taken: Vec<str> = [sid_of(b.sid) for b in s.before]
+    let homes: Vec<(u64, str)> = []
+    for n in 0..s.items.len() {
+        let i: view whiteboard.canvas.Item = s.items[n]
+        if !taken.contains(sid_of(i.sid)) || i.kind == .Frame || (i.frame_sid != "" && taken.contains(i.frame_sid)) { continue }
+        let m = area_of(i.place).middle()
+        let home = ""
+        for f in s.items { if f.kind == .Frame && !taken.contains(sid_of(f.sid)) && area_of(f.place).has(m) { home = sid_of(f.sid) } }
+        homes.push((n, home))
+    }
+    for (n, home) in homes { s.items[n].frame_sid = home.clone() }
+}
+
+/// What the tool makes, in the box that was pulled, or in one of its own size around the point.
+priv fn make(mut s: State, a: Spot, b: Spot) needs { All } fails { rpcbin.Fault } {
+    let r = between(a, b)
+    let drawn = std.f64.min(r.w, r.h) * s.cam.zoom > 12.0
+    let (w, h): (f64, f64) = match s.tool { .Sticky => (200.0, 200.0), .Shape => if s.shape is .Ellipse | .Star | .Pentagon | .Cross | .Diamond { (150.0, 150.0) } else { (180.0, 110.0) }, .Text => (220.0, 34.0), .Frame => (800.0, 450.0), .Emoji => (72.0, 72.0), .Mindmap => (356.0, 94.0), .Kanban => (760.0, 460.0), .Calendar => (640.0, 520.0), .Document => (420.0, 540.0), _ => (100.0, 100.0) }
+    let at_ = if drawn { r } else if s.tool == .Text || s.tool == .Frame { Area { x: a.x, y: a.y, w, h } } else { Area { x: a.x - w / 2.0, y: a.y - h / 2.0, w, h } }
+    let tool = s.tool
+    s.tool = .Select
+    if tool == .Text { return put_text(mut s, blank(.Text, at_))? }
+    let i = match tool {
+        .Sticky => { let k = std.f64.max(at_.w, at_.h); new_sticky(Area { w: k, h: k, ..at_ }, s.paper, "") }
+        .Frame => { let f = blank(.Frame, at_); f.text = "Frame ${s.slides().len() + 1}"; f.frame = .Some(whiteboard.canvas.Frame { slide: (s.slides().len() + 1).to_u32() }); f }
+        .Emoji => { let k = std.f64.max(at_.w, at_.h); let f = blank(.Emoji, Area { w: k, h: k, ..at_ }); f.text = s.emoji.clone(); f }
+        .Mindmap => new_mindmap(at_)
+        .Kanban => new_kanban(if drawn { at_ } else { Area { w, h, ..at_ } })
+        .Calendar => new_calendar(at_, s.today())
+        .Document => { let f = blank(.Document, at_); f.look.align = .Left; f.look.valign = .Top; f.text = "# Title\n\nWrite here."; f }
+        _ => { let f = blank(.Shape, at_); f.shape = s.shape; f.look.fill = "#ffffff"; f.look.stroke = "#334155"; f }
+    }
+    i.z = if tool == .Frame { s.under_all() } else { s.top() }
+    if tool != .Frame { for f in s.items { if f.kind == .Frame && area_of(f.place).has(area_of(i.place).middle()) { i.frame_sid = sid_of(f.sid) } } }
+    let sids = add(mut s, [move i], [])?
+    if tool == .Frame { adopt(mut s, sids[0])? }
+    if tool is .Sticky | .Shape | .Document && s.item_at(sids[0]) is .Some(n) { write_in(mut s, n, .None) }
+}
+
+/// A new frame takes what already stands in it.
+priv fn adopt(mut s: State, frame: str) needs { All } fails { rpcbin.Fault } {
+    let .Some(n) = s.item_at(frame) else { return }
+    let a = area_of(s.items[n].place)
+    let inside_: Vec<str> = [sid_of(i.sid) for i in s.items if i.kind != .Frame && i.frame_sid == "" && a.holds(bounds(i.place))]
+    if inside_.len() == 0 { return }
+    begin(mut s, inside_, [])
+    for k in 0..s.items.len() { if inside_.contains(sid_of(s.items[k].sid)) { s.items[k].frame_sid = frame.clone() } }
+    settle(mut s)?
+}
+
+// ── keys ────────────────────────────────────────────────────────────────────
+
+priv fn typed(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    if s.slide is .Some(_) { return }
+    // On a node one types its words.
+    if s.node() is .Some((n, _)) && text != "?" && text != "+" && text != "-" && text != " " { write_in(mut s, n, .None); if s.writing.take() is .Some(w) { w.line = text.clone(); s.writing = .Some(move w) }; return }
+    match text {
+        "v" => take(mut s, .Select), "h" => take(mut s, .Hand), "s" | "n" => take(mut s, .Sticky), "t" => take(mut s, .Text), "r" => { s.shape = .Rectangle; take(mut s, .Shape) }, "o" => { s.shape = .Ellipse; take(mut s, .Shape) }
+        "l" | "c" => take(mut s, .Line), "d" | "p" => take(mut s, .Pen), "e" => take(mut s, .Eraser), "m" => take(mut s, .Mindmap), "k" => take(mut s, .Kanban), "f" => take(mut s, .Frame), ":" => { take(mut s, .Emoji); s.pop = .Emoji }
+        "+" | "=" => act_on(mut s, .ZoomIn, mut cmds)?, "-" => act_on(mut s, .ZoomOut, mut cmds)?, "0" => act_on(mut s, .ZoomFull, mut cmds)?, "1" => act_on(mut s, .Fit, mut cmds)?, "2" => act_on(mut s, .FitSelection, mut cmds)?
+        "?" => s.panel = if s.panel == .Help { .None } else { .Help }
+        _ => ()
+    }
+}
+
+/// The node of a mindmap that is selected, in the one item that is.
+pub fn State.node(s: State) -> Option<(u64, u64)> {
+    if s.part == "" { return .None }
+    let n = s.one()?
+    let k: Option<u64> = .None
+    if s.items[n].mindmap is .Some(m) { k = m.nodes.find_index() { x => x.id == s.part } }
+    .Some((n, k?))
+}
+
+priv fn pressed(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    if s.slide is .Some(_) {
+        match key { .Right | .Down | .Space | .Enter | .PageDown => step_slide(mut s, 1), .Left | .Up | .PageUp | .Backspace => step_slide(mut s, -1), .Escape => step_slide(mut s, 0), _ => () }
+        return
+    }
+    if s.node() is .Some(_) {
+        let far = mods.cmd || mods.ctrl
+        let act: Option<Act> = match key {
+            .Tab => .Some(if mods.shift { .Outward } else { .Daughter })
+            .Enter => .Some(if mods.shift { .PeerAbove } else { .Peer })
+            .Space => .Some(.Edit)
+            .Char { ch: 46 } if far => .Some(.Fold)
+            .Up | .Left if far => .Some(.Earlier)
+            .Down | .Right if far => .Some(.Later)
+            _ => .None
+        }
+        if act is .Some(a) { return act_on(mut s, a, mut cmds)? }
+        if key is .Up | .Down | .Left | .Right && !far && !mods.shift { step_node(mut s, key); return }
+    }
+    if mods.cmd || mods.ctrl {
+        let act: Option<Act> = match key {
+            .Char { ch: 122 } => .Some(if mods.shift { .Redo } else { .Undo }), .Char { ch: 121 } => .Some(.Redo), .Char { ch: 97 } => .Some(.SelectAll), .Char { ch: 99 } => .Some(.Copy), .Char { ch: 120 } => .Some(.Cut), .Char { ch: 118 } => .Some(.Paste), .Char { ch: 100 } => .Some(.Duplicate)
+            .Char { ch: 103 } => .Some(if mods.shift { .Ungroup } else { .Group }), .Char { ch: 108 } => .Some(.Lock), .Char { ch: 98 } => .Some(.Bold), .Char { ch: 105 } => .Some(.Format), .Char { ch: 93 } => .Some(.Front), .Char { ch: 91 } => .Some(.Back), .Char { ch: 61 } | .Char { ch: 43 } => .Some(.ZoomIn), .Char { ch: 45 } => .Some(.ZoomOut), .Char { ch: 48 } => .Some(.ZoomFull), _ => .None
+        }
+        if act is .Some(a) { act_on(mut s, a, mut cmds)? }
+        return
+    }
+    match key {
+        .Escape => { if s.pop != .None || s.menu is .Some(_) { s.pop = .None; s.menu = .None } else if !(s.grip is .None) { forget(mut s); s.grip = .None } else if s.tool != .Select { take(mut s, .Select) } else { s.sel = []; s.sel_lines = []; s.part = ""; s.panel = .None } }
+        .Delete | .Backspace => act_on(mut s, .Delete, mut cmds)?
+        .Enter | .F { n: 2 } => act_on(mut s, .Edit, mut cmds)?
+        .Space => s.space_down = true
+        .Left | .Right | .Up | .Down => {
+            let step = if mods.shift { 10.0 } else { 1.0 }
+            let (dx, dy): (f64, f64) = match key { .Left => (0.0 - step, 0.0), .Right => (step, 0.0), .Up => (0.0, 0.0 - step), _ => (0.0, step) }
+            if s.sel.len() == 0 { s.cam.x += dx * 40.0 / s.cam.zoom; s.cam.y += dy * 40.0 / s.cam.zoom; return }
+            if s.any_locked() { return }
+            let all = s.family(s.sel)
+            begin(mut s, all, [])
+            for i in 0..s.items.len() { if all.contains(sid_of(s.items[i].sid)) { s.items[i].place.x += dx; s.items[i].place.y += dy } }
+            settle(mut s)?
+        }
+        _ => ()
+    }
+}
+
+
+
+/// A new node: a daughter of the one that is selected, or a peer after or before it. Its words are typed at once.
+priv fn add_node(mut s: State, act: Act) needs { All } fails { rpcbin.Fault } {
+    let .Some((n, k)) = s.node() else { return }
+    let sid = sid_of(s.items[n].sid)
+    let .Some(m) = s.items[n].mindmap.clone() else { return }
+    let id = "n${s.now}-${s.undo.len()}"
+    // What all comes from has no peer.
+    let child = act == .Daughter || k == 0
+    let parent = if child { m.nodes[k].id.clone() } else { m.nodes[k].parent.clone() }
+    if child { m.nodes[k].collapsed = false }
+    let color = if parent == "" || parent == m.nodes[0].id { INKS[2 + m.nodes.len() % 8].clone() } else { "" }
+    let new = whiteboard.canvas.MindmapNode { id: id.clone(), parent, text: "New idea", color }
+    let at_ = if child { m.nodes.len() } else if act == .PeerAbove { k } else { k + 1 }
+    if at_ >= m.nodes.len() { m.nodes.push(move new) } else { m.nodes = [x.clone() for x in with_node(m.nodes, at_, new)] }
+    begin(mut s, [sid.clone()], [])
+    refit(mut s.items[n], move m)
+    settle(mut s)?
+    s.part = id
+    if s.item_at(sid) is .Some(x) { write_in(mut s, x, .None); if s.writing.take() is .Some(w) { w.line = ""; s.writing = .Some(move w) } }
+}
+
+/// The nodes with one more at a place. The first stays the first: all comes from it.
+pub fn with_node(nodes: Vec<whiteboard.canvas.MindmapNode>, at_: u64, x: whiteboard.canvas.MindmapNode) -> Vec<whiteboard.canvas.MindmapNode> {
+    let out: Vec<whiteboard.canvas.MindmapNode> = []
+    for i in 0..nodes.len() { if i == at_ { out.push(x.clone()) }; out.push(nodes[i].clone()) }
+    if at_ >= nodes.len() { out.push(x.clone()) }
+    out
+}
+
+/// The nodes when one goes a level out, or changes places with the peer before or after it. `none`: that cannot be.
+pub fn moved_node(nodes: Vec<whiteboard.canvas.MindmapNode>, k: u64, act: Act) -> Option<Vec<whiteboard.canvas.MindmapNode>> {
+    if k == 0 { return .None }
+    let root = nodes[0].id.clone()
+    let up = if nodes[k].parent == "" { root.clone() } else { nodes[k].parent.clone() }
+    let x = nodes[k].clone()
+    if act == .Outward {
+        if up == root { return .None }
+        let p = nodes.find_index() { y => y.id == up }?
+        x.parent = nodes[p].parent.clone()
+        if (x.parent == root || x.parent == "") && x.color == "" { x.color = INKS[2 + k % 8].clone() }
+        let rest: Vec<whiteboard.canvas.MindmapNode> = [y.clone() for y in nodes if y.id != x.id]
+        let q = rest.find_index() { y => y.id == up }?
+        return .Some(with_node(rest, q + 1, x))
+    }
+    let peers: Vec<u64> = [i for i in 1..nodes.len() if nodes[i].parent == nodes[k].parent || (up == root && (nodes[i].parent == "" || nodes[i].parent == root))]
+    let i = peers.find_index() { y => y == k }?
+    if act == .Earlier && i == 0 || act == .Later && i + 1 >= peers.len() { return .None }
+    let other = if act == .Earlier { peers[i - 1] } else { peers[i + 1] }
+    let out = nodes.clone()
+    out[k] = nodes[other].clone()
+    out[other] = move x
+    .Some(out)
+}
+
+pub fn move_node(mut s: State, act: Act) needs { All } fails { rpcbin.Fault } {
+    let .Some((n, k)) = s.node() else { return }
+    let .Some(m) = s.items[n].mindmap.clone() else { return }
+    if act == .Fold { if !(m.nodes.any() { x => x.parent == m.nodes[k].id }) { return }; m.nodes[k].collapsed = !m.nodes[k].collapsed }
+    else { let .Some(nodes) = moved_node(m.nodes, k, act) else { return }; m.nodes = nodes.clone() }
+    begin(mut s, [sid_of(s.items[n].sid)], [])
+    refit(mut s.items[n], move m)
+    settle(mut s)?
+}
+
+/// The arrows go to the nearest node on that side.
+priv fn step_node(mut s: State, key: ui.KeyIn) {
+    let .Some((n, _)) = s.node() else { return }
+    let parts = parts_of(s.items[n], s.today())
+    let at_: Option<Spot> = .None
+    for x in parts { if x.kind == .Node && x.id == s.part { at_ = .Some(x.at.middle()) } }
+    let .Some(p) = at_ else { return }
+    let best = std.f64.MAX
+    let to = ""
+    for x in parts {
+        if x.kind != .Node || x.id == s.part { continue }
+        let q = x.at.middle()
+        let (dx, dy) = (q.x - p.x, q.y - p.y)
+        let (ahead, aside) = match key { .Left => (0.0 - dx, dy), .Right => (dx, dy), .Up => (0.0 - dy, dx), _ => (dy, dx) }
+        if ahead < 1.0 { continue }
+        let far = ahead + std.f64.abs(aside) * if key is .Left | .Right { 0.7 } else { 2.0 }
+        if far < best { best = far; to = x.id.clone() }
+    }
+    if to != "" { s.part = to }
+}
+
+// ── actions ─────────────────────────────────────────────────────────────────
+
+pub fn act_on(mut s: State, act: Act, mut cmds: ui.Cmds<Msg>) needs { All } fails { rpcbin.Fault } {
+    let room = s.room
+    settle_view(mut s, room)
+    let (cx, cy) = (s.room.w / 2.0, s.room.h / 2.0)
+    match act {
+        .Daughter | .Peer | .PeerAbove => add_node(mut s, act)?
+        .Outward | .Earlier | .Later | .Fold => move_node(mut s, act)?
+        .EditLarge => if s.one() is .Some(n) { write_in(mut s, n, .None); if s.writing.take() is .Some(w) { w.large = true; s.writing = .Some(move w) } }
+        .Undo => if (try s.undo.pop()).ok() is .Some(c) { let (_, back) = ask(mut s, c.clone(), s.items.clone(), s.lines.clone())?; s.redo.push(move back) }
+        .Redo => if (try s.redo.pop()).ok() is .Some(c) { let (_, back) = ask(mut s, c.clone(), s.items.clone(), s.lines.clone())?; s.undo.push(move back) }
+        .Copy | .Cut => {
+            let all = s.family(s.sel)
+            if all.len() == 0 { return }
+            s.clip = [i.clone() for i in s.items if all.contains(sid_of(i.sid))]
+            s.clip_lines = [l.clone() for l in s.lines if all.contains(l.r#from.item_sid) && all.contains(l.to.item_sid)]
+            s.pasted = 0
+            if act == .Cut { act_on(mut s, .Delete, mut cmds)? }
+        }
+        .Paste => {
+            if s.clip.len() == 0 { return }
+            s.pasted += 1
+            let by = 24.0 * s.pasted.to_f64()
+            let (items, lines) = copies(s.clip, s.clip_lines, by, by, s.top(), "-${s.now}${s.pasted}")
+            let _ = add(mut s, move items, move lines)?
+        }
+        .Duplicate => {
+            let all = s.family(s.sel)
+            if all.len() == 0 { return }
+            let some: Vec<whiteboard.canvas.Item> = [i.clone() for i in s.items if all.contains(sid_of(i.sid))]
+            let (items, lines) = copies(some, s.lines, 24.0, 24.0, s.top(), "-${s.now}${s.undo.len()}")
+            // Loose lines stay alone.
+            lines.retain { l => l.r#from.item_sid != "" || l.to.item_sid != "" }
+            let _ = add(mut s, move items, move lines)?
+        }
+        .Delete => {
+            if s.node() is .Some((n, k)) && k > 0 {
+                let .Some(m) = s.items[n].mindmap.clone() else { return }
+                let gone = under(m, s.part)
+                let up = if m.nodes[k].parent == "" { m.nodes[0].id.clone() } else { m.nodes[k].parent.clone() }
+                m.nodes.retain { x => !gone.contains(x.id) }
+                begin(mut s, [s.sel[0].clone()], [])
+                refit(mut s.items[n], move m)
+                // One goes on from where it hung.
+                s.part = up
+                return settle(mut s)?
+            }
+            if s.event() is .Some(_) { return set_on(mut s, .PartRemove)? }
+            if s.card() is .Some((n, _, _)) && s.items[n].kanban.clone() is .Some(k) {
+                begin(mut s, [s.sel[0].clone()], [])
+                let part = s.part.clone()
+                for c in 0..k.columns.len() { k.columns[c].cards.retain { x => x.id != part } }
+                s.items[n].kanban = .Some(k.clone())
+                s.part = ""
+                return settle(mut s)?
+            }
+            let gone: Vec<str> = [sid_of(i.sid) for i in s.items if s.sel.contains(sid_of(i.sid)) && !i.locked]
+            if gone.len() + s.sel_lines.len() == 0 { return }
+            let _ = commit(mut s, whiteboard.canvas.Change { board_sid: "", remove_items: gone, remove_connectors: s.sel_lines.clone() }, s.items.clone(), s.lines.clone())?
+        }
+        .SelectAll => { s.sel = [sid_of(i.sid) for i in s.items if !i.hidden && !i.locked]; s.sel_lines = [sid_of(l.sid) for l in s.lines] }
+        .Front => { let z = s.top(); change_selected(mut s) { i => i.z = z }? }
+        .Back => { let z = s.under_all(); change_selected(mut s) { i => i.z = z }? }
+        .Group => if s.sel.len() > 1 { let g = "g${s.now}-${s.undo.len()}"; change_selected(mut s) { i => i.group = g.clone() }? }
+        .Ungroup => change_selected(mut s) { i => i.group = "" }?
+        .Lock => { let on = !s.any_locked(); change_selected(mut s) { i => i.locked = on }? }
+        .Left | .Center | .Right | .Top | .Middle | .Bottom => {
+            let .Some(a) = s.selected_area() else { return }
+            change_selected(mut s) { i =>
+                let b = bounds(i.place)
+                match act { .Left => i.place.x += a.x - b.x, .Center => i.place.x += a.middle().x - b.middle().x, .Right => i.place.x += a.right() - b.right(), .Top => i.place.y += a.y - b.y, .Middle => i.place.y += a.middle().y - b.middle().y, _ => i.place.y += a.bottom() - b.bottom() }
+            }?
+        }
+        .SpreadX | .SpreadY => spread(mut s, act == .SpreadX)?
+        .Larger => change_selected(mut s) { i => resized(mut i, std.f64.floor(i.look.font_size * 1.2 + 0.5)) }?
+        .Smaller => change_selected(mut s) { i => resized(mut i, std.f64.floor(i.look.font_size / 1.2 + 0.5)) }?
+        .Bold => change_selected(mut s) { i => i.look.bold = !i.look.bold }?
+        .WordsLeft => change_selected(mut s) { i => i.look.align = .Left }?
+        .WordsCenter => change_selected(mut s) { i => i.look.align = .Center }?
+        .WordsRight => change_selected(mut s) { i => i.look.align = .Right }?
+        .Dash => { change_selected(mut s) { i => i.look.dash = next_dash(i.look.dash) }?; if s.sel_lines.len() > 0 { change_lines(mut s) { l => l.dash = next_dash(l.dash) }? } }
+        .Thicker => { change_selected(mut s) { i => i.look.stroke_width = std.f64.min(40.0, i.look.stroke_width + 1.0) }?; if s.sel_lines.len() > 0 { change_lines(mut s) { l => l.stroke_width = std.f64.min(40.0, l.stroke_width + 1.0) }? } }
+        .Thinner => { change_selected(mut s) { i => i.look.stroke_width = std.f64.max(0.0, i.look.stroke_width - 1.0) }?; if s.sel_lines.len() > 0 { change_lines(mut s) { l => l.stroke_width = std.f64.max(1.0, l.stroke_width - 1.0) }? } }
+        .Fainter => change_selected(mut s) { i => i.look.opacity = if i.look.opacity <= 0.3 { 1.0 } else { i.look.opacity - 0.25 } }?
+        .Route => change_lines(mut s) { l => l.route = match l.route { .Straight => .Curved, .Curved => .Elbow, .Elbow => .Straight } }?
+        .StartCap => change_lines(mut s) { l => l.r#from.cap = next_cap(l.r#from.cap) }?
+        .EndCap => change_lines(mut s) { l => l.to.cap = next_cap(l.to.cap) }?
+        .Fit => s.cam = if s.all_area() is .Some(a) { fitted(a, s.room, 90.0, 1.5) } else { Camera {} }
+        .FitSelection => if s.selected_area() is .Some(a) { s.cam = fitted(a, s.room, 120.0, 3.0) }
+        .ZoomIn => s.cam = s.cam.zoomed(s.cam.zoom * 1.25, cx, cy)
+        .ZoomOut => s.cam = s.cam.zoomed(s.cam.zoom / 1.25, cx, cy)
+        .ZoomFull => s.cam = s.cam.zoomed(1.0, cx, cy)
+        .Edit => if s.one() is .Some(n) { write_in(mut s, n, .None) } else if s.sel.len() == 0 && s.sel_lines.len() == 1 && s.line_at(s.sel_lines[0]) is .Some(n) { write_label(mut s, n) }
+        .Slide => change_selected(mut s) { i => if i.frame is .Some(f) { i.frame = .Some(whiteboard.canvas.Frame { slide: f.slide + 1 }) } }?
+        .Direction => if s.one() is .Some(n) && s.items[n].mindmap is .Some(m) { let to: whiteboard.canvas.MindmapDirection = if m.direction == .Right { .Down } else { .Right }; set_on(mut s, .Way { to })? }
+        .View => change_selected(mut s) { i => if i.calendar.take() is .Some(c) { c.r#view = match c.r#view { .Month => .Week, .Week => .Day, .Day => .Month }; i.calendar = .Some(move c) } }?
+        .Star => { let _ = whiteboard.board.BoardApi.board_star(s.board_sid())?; s.board = .Some(whiteboard.board.BoardApi.board_open(s.board_sid())?) }
+        .Export => s.file = .Some(whiteboard.board.BoardApi.board_export(s.board_sid())?)
+        .Format => s.panel = if s.panel == .Format { .None } else { .Format }
+        .Minimap => s.minimap = !s.minimap
+        .Grid => if s.board is .Some(b) {
+            let pattern: whiteboard.board.BackgroundPattern = match b.background.pattern { .Dots => .Grid, .Grid => .Lines, .Lines => .Plain, .Plain => .Dots }
+            s.board = .Some(whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: s.board_sid(), background: .Some(whiteboard.board.Background { pattern, ..b.background.clone() }) })?)
+        }
+    }
+}
+
+priv fn next_dash(d: whiteboard.canvas.LineDash) -> whiteboard.canvas.LineDash { match d { .Solid => .Dashed, .Dashed => .Dotted, .Dotted => .Solid } }
+priv fn next_cap(c: whiteboard.canvas.LineEnd) -> whiteboard.canvas.LineEnd { match c { .None => .Arrow, .Arrow => .Triangle, .Triangle => .Circle, .Circle => .Diamond, .Diamond => .None } }
+
+/// The same room between each two of what is selected.
+priv fn spread(mut s: State, flat_: bool) needs { All } fails { rpcbin.Fault } {
+    let all: Vec<(str, Area)> = [(sid_of(i.sid), bounds(i.place)) for i in s.items if s.sel.contains(sid_of(i.sid))]
+    if all.len() < 3 { return }
+    all.sort_by() { a, b => let (x, y) = if flat_ { (a.1.x, b.1.x) } else { (a.1.y, b.1.y) }; if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+    let whole = all[0].1
+    let filled = 0.0
+    for (_, a) in all { whole = whole.with(a); filled += if flat_ { a.w } else { a.h } }
+    let gap = ((if flat_ { whole.w } else { whole.h }) - filled) / (all.len() - 1).to_f64()
+    let at_ = if flat_ { whole.x } else { whole.y }
+    let shift: Map<str, f64> = Map.new()
+    for (sid, a) in all { shift.insert(sid.clone(), at_ - if flat_ { a.x } else { a.y }); at_ += gap + if flat_ { a.w } else { a.h } }
+    change_selected(mut s) { i => let d = shift.get_cloned(sid_of(i.sid)) ?? 0.0; if flat_ { i.place.x += d } else { i.place.y += d } }?
+}

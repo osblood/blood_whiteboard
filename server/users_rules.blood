@@ -7,3 +7,5 @@ impl store.Rules for User {
         if !whiteboard.is_color(x.color) { fail store.refused("color: `${x.color}` is not like #1a2b3c") }
     }
 }
+
+impl store.Rules for Preferences {}

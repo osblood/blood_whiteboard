@@ -9,6 +9,8 @@ Comment = {
   y:          f64
   text:       str @nonblank # md
   resolved:   bool          # of the thread
+  size:       f64           # 0.2..5, times the normal size of the pin; 0=1
+  rotation:   f64           # degrees clockwise
   author:     str           # user sid; set by the server
 }
 
@@ -28,6 +30,8 @@ CommentEdit = {
   x?:        f64
   y?:        f64
   resolved?: bool
+  size?:     f64
+  rotation?: f64
 }
 
 # Reaction [rootobject]
@@ -79,6 +83,25 @@ Talk = {
   votes:     [Vote]     # newest first
 }
 
+# What was said on a board that is made again, as in a program of board_save.
+# item_sid is "new:<place in item_sids>", parent_sid "new:<place in comments>". Who said it is a sid in `people`.
+TalkLoad = {
+  board_sid: str
+  item_sids: [str]
+  people:    [Person]
+  comments:  [Comment]   # the first of a thread before its replies
+  reactions: [Reaction]
+  votes:     [Vote]
+}
+
+# Someone from where the board was. A key is found here or made here; any other identity is the caller.
+Person = {
+  sid:      str
+  name:     str
+  color:    str
+  identity: str # as in User
+}
+
 service TalkService {
   version:     "0.1.0"
   description: "Comments, reactions and votes on a board."
@@ -88,6 +111,7 @@ service TalkService {
   comment_edit(req: CommentEdit) -> Comment         # text: only its author
   comment_remove(comment_sid: str) -> u32           # with its replies; how many
   reaction_toggle(req: ReactionToggle) -> bool      # true=it is there now
+  talk_load(req: TalkLoad) -> Talk                  # only for this Hero and its admins
   vote_start(req: VoteStart) -> Vote                # closes the one that was open
   vote_cast(req: VoteCast) -> Vote                  # refused above votes_each
   vote_close(vote_sid: str) -> Vote

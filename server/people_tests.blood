@@ -195,6 +195,21 @@ test "a link ends at its time, and does not work when it is removed" {
     } }
 }
 
+test "what one likes is of one user, and an edit keeps the rest" {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } { provide { rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+        ready()?
+        let none = whiteboard.users.UsersApi.preferences()?
+        assert !none.scroll_reversed && !none.scroll_zooms && !none.dark && none.sid is .None
+        let one = whiteboard.users.UsersApi.preferences_edit(whiteboard.users.PreferencesEdit { scroll_reversed: .Some(true) })?
+        assert one.scroll_reversed && one.user_sid == whiteboard.users.my_sid()?
+        let two = whiteboard.users.UsersApi.preferences_edit(whiteboard.users.PreferencesEdit { dark: .Some(true) })?
+        assert two.scroll_reversed && two.dark && two.sid == one.sid
+        let now = whiteboard.users.UsersApi.preferences()?
+        assert now.sid == two.sid && now.scroll_reversed && now.dark && !now.scroll_zooms
+        provide { rpcbin.Caller.Is(person("aa11")) } { provide { whiteboard.users.UsersApi.Live } { assert !whiteboard.users.UsersApi.preferences()?.dark } }
+    } } }
+}
+
 test "a caller is one user, also with another name, and people are those of the board" {
     provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?

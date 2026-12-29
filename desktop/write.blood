@@ -1,0 +1,117 @@
+/// Where one types a text: on its place on the board, or large with its preview beside it.
+namespace whiteboard_app
+
+priv const STYLES: Vec<(Style, hero.theme.IconName, str, str)> = [
+    (.Bold, .Bold, "Bold", "⌘B"), (.Italic, .Italic, "Italic", "⌘I"), (.Strike, .Strikethrough, "Strike through", "⌘⇧X"), (.Code, .Code, "Code", "⌘E"),
+    (.Heading, .Type, "Title: large, smaller, small, plain", "⌘⇧H"), (.Points, .List, "Points", "⌘⇧8"), (.Numbers, .ListOrdered, "Numbers", "⌘⇧7"), (.Tasks, .ListChecks, "Tasks", "⌘⇧9"), (.Quote, .Quote, "Quote", "⌘⇧."), (.Link, .Link, "Link", "⌘K"),
+]
+
+priv fn styles(mut v: ui.View<Msg>, t: hero.theme.Theme) { for (how, icon, label, keys) in STYLES { knob(mut v, label, icon, "$label  $keys", false, t, .Restyle { how }) } }
+
+/// Letters with ⌘ while one types. They are of the window, so that they work in the field too.
+priv fn style_keys(mut v: ui.View<Msg>) {
+    for (ch, shift, how) in [(98u32, false, Style.Bold), (105, false, .Italic), (120, true, .Strike), (101, false, .Code), (104, true, .Heading), (56, true, .Points), (55, true, .Numbers), (57, true, .Tasks), (46, true, .Quote), (107, false, .Link)] { v.key(.Char(ch), ui.Mods { cmd: true, shift }, .Restyle { how }) }
+    v.key(.Enter, ui.Mods { cmd: true }, .Written)
+    v.key(.Enter, ui.Mods { ctrl: true }, .Written)
+    v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Large)
+}
+
+pub fn typing(s: State, c: Camera, room: ui.Size, w: Writing, mut v: ui.View<Msg>) {
+    if w.field == .Name { return }
+    let t = s.theme
+    let r = c.rect(w.at)
+    if w.field == .Text {
+        let y = if r.y - 52.0 > 62.0 { r.y - 52.0 } else { std.f32.min(r.bottom() + 12.0, room.h - 110.0) }
+        put(mut v, "styles", std.f32.max(66.0, std.f32.min(r.x, room.w - 420.0)), y) { mut v => plate(mut v, "bar", .Fixed(406.0), false, t) { mut v => styles(mut v, t); rule(mut v, "r", true, t); knob(mut v, "large", .Maximize2, "Open large, with a preview  ⌘⇧↵", false, t, .Large) } }
+    }
+    put(mut v, "writing", r.x, r.y) { mut v =>
+        let paper = hero.ink(t.overlay)
+        if w.field == .Text && s.one() is .Some(n) && s.items[n].kind is .Sticky | .Shape { paper = ink_of(s.items[n].look.fill, paper, 1.0) }
+        let look = v.style(ui.Style { bg: .Some(paper), border: .Some(hero.ink(t.accent)), border_w: 1.5, radius: 10.0, shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.16 })
+        let wide = std.f32.max(if w.field == .Text { 260.0 } else { 200.0 }, std.f32.min(r.w, 620.0))
+        v.col("place", ui.Box { w: .Fixed(wide), pad: all(5.0), style: look }) { mut v =>
+            if w.field == .Text { hero.text_area(mut v, "area", "Write. Markdown works", w.area, std.f32.max(110.0, std.f32.min(r.h - 10.0, 420.0)), if is_light(paper) { hero.theme.Theme.skin(.Light, .Default) } else { t }, hero.Input { secondary: true }) { move change => .Write { change: move change } } }
+            else { hero.input(mut v, "line", match w.field { .Card => "What has to be done?", .Node => "A thought", .Event => "What happens?", .Label => "Label", _ => "Title" }, w.line, t, hero.Input { secondary: true }) { move text => .WriteLine { text: move text } } }
+        }
+    }
+    v.key(.Escape, ui.Mods {}, .Written)
+    if w.field == .Text { return style_keys(mut v) }
+    v.key(.Enter, ui.Mods {}, .Written)
+    if w.field == .Node { v.key(.Tab, ui.Mods {}, .WrittenThen { act: .Daughter }); v.key(.Enter, ui.Mods { shift: true }, .WrittenThen { act: .Peer }) }
+}
+
+/// The text at the left, and what it becomes at the right.
+pub fn large(s: State, room: ui.Size, w: Writing, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let wide = std.f32.min(1240.0, room.w - 64.0)
+    let high = std.f32.max(160.0, room.h - 236.0)
+    let half = (wide - 48.0 - 16.0) / 2.0
+    hero.modal(mut v, "large", if w.field == .Notes { "Notes" } else { "Text" }, t, hero.Panel { width: wide, dismiss_outside: false, header_icon: .Some(.FileText) }, .Written) { mut v =>
+        v.row("styles", ui.Box { gap: 2.0, align: .Center }) { mut v => styles(mut v, t); v.space(); if w.field == .Text { knob(mut v, "small", .Minimize2, "Back to the board, and go on there  ⌘⇧↵", false, t, .Large) } }
+        v.row("both", ui.Box { gap: 16.0 }) { mut v =>
+            hero.text_area(mut v, "area", "Write. Markdown works", w.area, high, t, hero.Input { secondary: true, width: .Fixed(half) }) { move change => .Write { change: move change } }
+            let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 12.0, clip_children: true })
+            v.col("shown", ui.Box { w: .Fixed(half), h: .Fixed(high), style: look }) { mut v =>
+                let p = laid(mut v, blocks_of(w.area.value()), half - 40.0, 15.0, ui.FACE_REGULAR, .Left)
+                v.scroll("page", ui.Box { h: .Fill, pad: all(20.0) }) { mut v =>
+                    v.stack("text", ui.Box { h: .Fixed(p.h + 8.0) }) { mut v => paint_page(mut v, p, 0.0, 0.0, p.h + 30.0, hero.ink(t.foreground), hero.ink(t.link)) }
+                    v.describe(ui.READ_ONLY, "Preview: ${std.text.join([x.text.clone() for x in p.words], "")}")
+                }
+            }
+        }
+        v.row("foot", ui.Box { align: .Center }) { mut v => quiet(mut v, "how", "⌘↵ keeps it. A new line goes on with a list.", t); hero.button(mut v, "done", "Done", t, hero.Button { size: .Sm }, .Written) }
+        // In here: a dialog keeps the keys of what lies under it to itself.
+        style_keys(mut v)
+    }
+}
+
+// ── the mindmap ─────────────────────────────────────────────────────────────
+
+/// At the selected node: a plus for a daughter and one for a peer, and the keys at the bottom.
+pub fn mind_help(s: State, c: Camera, room: ui.Size, mut v: ui.View<Msg>) {
+    let .Some((n, k)) = s.node() else { return }
+    if s.items[n].locked { return }
+    let t = s.theme
+    let down = if s.items[n].mindmap is .Some(m) { m.direction == .Down } else { false }
+    let parent = if s.items[n].mindmap is .Some(m) { m.nodes.any() { x => x.parent == s.part } } else { false }
+    for x in parts_of(s.items[n], s.today()) {
+        if x.kind != .Node || x.id != s.part { continue }
+        let r = c.rect(x.at)
+        // Beyond the button that folds, when there is one.
+        let far: f32 = if parent { 14.0 * std.f32.max(0.6, c.zoom.to_f32()) } else { 6.0 }
+        let (dx, dy) = if down { (r.x + r.w / 2.0 - 12.0, r.bottom() + far) } else { (r.right() + far, r.y + r.h / 2.0 - 12.0) }
+        let (px, py) = if down { (r.right() + 4.0, r.y + r.h / 2.0 - 12.0) } else { (r.x + r.w / 2.0 - 12.0, r.bottom() - 3.0) }
+        put(mut v, "daughter", dx, dy) { mut v => plus(mut v, "Daughter  ⇥", t, .Do { act: .Daughter }) }
+        if k > 0 { put(mut v, "peer", px, py) { mut v => plus(mut v, "Peer  ↵", t, .Do { act: .Peer }) } }
+    }
+    let keys: Vec<(str, str)> = if k == 0 { [("⇥", "Daughter"), ("Space", "Rename"), ("← ↑ → ↓", "Go")] } else { [("⇥", "Daughter"), ("↵", "Peer"), ("⇧↵", "Peer above"), ("⇧⇥", "Level out"), ("⌘↑↓", "Move"), ("⌫", "Remove")] }
+    let some = if room.w < 1180.0 { std.num.min(keys.len(), 3) } else { keys.len() }
+    let wide: f32 = 48.0
+    for i in 0..some { wide += v.measure_text(keys[i].0, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + v.measure_text(keys[i].1, ui.Font.sized(12.5, ui.FACE_REGULAR)) + 40.0 }
+    put(mut v, "keys", std.f32.max(66.0, (room.w - 330.0 - wide) / 2.0 + 30.0), room.h - 56.0) { mut v =>
+        plate(mut v, "bar", .Fixed(wide), false, t) { mut v =>
+            for i in 0..some { v.row_ix(i, ui.Box { w: .Hug, gap: 6.0, align: .Center, pad: sides(5.0, 0.0) }) { mut v => hero.kbd(mut v, "key", keys[i].0, t); hero.text(mut v, "what", keys[i].1, t, hero.Text { size: 12.5 }) } }
+            v.space()
+            knob(mut v, "more", .CircleHelp, "All keys", s.panel == .Help, t, .Show { panel: .Help })
+        }
+    }
+}
+
+priv fn plus(mut v: ui.View<Msg>, label: str, t: hero.theme.Theme, move press: Msg) {
+    named(mut v, "plus", label, 24.0, 24.0, ui.Style { bg: .Some(hero.ink(t.accent)), hover_bg: .Some(hero.ink(t.hover(.Accent))), border: .Some(hero.ink(t.overlay)), border_w: 2.0, radius: 12.0 }, move press) { mut v => hero.hero_icon(mut v, "icon", .Plus, 13.0, t.accent_foreground, "") }
+}
+
+// ── settings ────────────────────────────────────────────────────────────────
+
+pub fn settings(s: State, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.modal(mut v, "settings", "Settings", t, hero.Panel { width: 460.0, gap: 18.0, header_icon: .Some(.Settings) }, .Settings { open: false }) { mut v =>
+        choice(mut v, "way", "Reverse the scroll direction", "Off: the board goes with your fingers, as a page does.", s.likes.scroll_reversed, t, .Prefer { edit: whiteboard.users.PreferencesEdit { scroll_reversed: .Some(!s.likes.scroll_reversed) } })
+        choice(mut v, "zoom", "Scrolling zooms", "Good with a mouse. Off: pinch, or hold ⌘ while you scroll.", s.likes.scroll_zooms, t, .Prefer { edit: whiteboard.users.PreferencesEdit { scroll_zooms: .Some(!s.likes.scroll_zooms) } })
+        choice(mut v, "dark", "Dark", "For your eyes only: others keep their own.", s.likes.dark, t, .Prefer { edit: whiteboard.users.PreferencesEdit { dark: .Some(!s.likes.dark) } })
+    }
+}
+
+priv fn choice(mut v: ui.View<Msg>, key: str, label: str, about: str, on: bool, t: hero.theme.Theme, move press: Msg) {
+    v.col(key, ui.Box { gap: 5.0 }) { mut v => hero.switch(mut v, "switch", label, on, t, hero.Choice {}, move press); quiet(mut v, "about", about, t) }
+}

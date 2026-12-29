@@ -1,0 +1,47 @@
+namespace whiteboard_app
+
+priv fn area(text: str, a: u64, b: u64) -> hero.TextAreaState { let s = hero.TextAreaState.new(text.clone()); let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.FieldSelection { anchor: a, caret: b } }); s }
+priv fn after(text: str, a: u64, b: u64, how: Style) -> str { let s = area(text, a, b); restyle(mut s, how); s.value().to_owned() }
+priv fn next_line(text: str) -> str { let s = area(text, text.len(), text.len()); let r = s.range(); typed_in(mut s, ui.FieldChange { operation: .Type, selection: r, text: "\n" }); s.value().to_owned() }
+
+test "a look is put around the words, and taken away again" {
+    assert after("a big day", 2, 5, .Bold) == "a **big** day"
+    assert after("a **big** day", 4, 7, .Bold) == "a big day"
+    assert after("a big day", 2, 5, .Italic) == "a *big* day"
+    assert after("a *big* day", 3, 6, .Italic) == "a big day"
+    assert after("a **big** day", 4, 7, .Italic) == "a ***big*** day"
+    assert after("", 0, 0, .Code) == "``"
+    assert after("site", 0, 4, .Link) == "[site](https://)"
+}
+
+test "lines become points, numbers, tasks or titles, and plain again" {
+    assert after("one\ntwo", 0, 7, .Points) == "- one\n- two"
+    assert after("- one\n- two", 0, 11, .Points) == "one\ntwo"
+    assert after("- one\n- two", 0, 11, .Numbers) == "1. one\n2. two"
+    assert after("one\ntwo", 5, 5, .Tasks) == "one\n- [ ] two"
+    assert after("x", 0, 0, .Heading) == "# x"
+    assert after("# x", 3, 3, .Heading) == "## x"
+    assert after("### x", 5, 5, .Heading) == "x"
+}
+
+test "a new line goes on with the list, and an empty point ends it" {
+    assert next_line("- milk") == "- milk\n- "
+    assert next_line("- milk\n- ") == "- milk\n"
+    assert next_line("9. nine") == "9. nine\n10. "
+    assert next_line("- [x] done") == "- [x] done\n- [ ] "
+    assert next_line("# Title") == "# Title\n"
+    assert next_line("plain") == "plain\n"
+}
+
+test "markdown is read as titles, points, tasks, code and tables" {
+    let b = blocks_of("# Plan\n\nfirst **bold** and `code`\nsecond\n\n- [x] done\n- open\n\n> said\n\n```\nlet x\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---")
+    let kinds: Vec<BlockKind> = [x.kind for x in b]
+    assert kinds == [.Heading, .Para, .Item, .Item, .Para, .Code, .Table, .Rule]
+    assert b[1].runs.any() { r => r.bold && r.text == "bold" }
+    assert b[1].runs.any() { r => r.code && r.text == "code" }
+    assert b[1].runs.any() { r => r.text == "\n" }
+    assert b[2].mark == "☑" && b[3].mark == "•" && b[4].quote == 1
+    assert b[5].code == "let x" && b[6].rows.len() == 2 && b[6].rows[1][1][0].text == "2"
+}
+
+test "plain words need no markdown" { assert !is_marked("Hello board, 3.5 of it"); assert is_marked("1. one"); assert is_marked("**x**") }

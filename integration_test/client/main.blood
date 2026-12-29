@@ -153,13 +153,28 @@ priv fn rest() needs { All } fails { rpcbin.Fault } {
     let .Some(kanban) = k.kanban else { fail wrong("no kanban") }
     must(kanban.columns.len() == 4, "no new column")?
     let _ = whiteboard.canvas.CanvasApi.part_remove(whiteboard.canvas.PartRef { item_sid: sid_of(made.items[0].sid), id: kanban.columns[3].id.clone() })?
-    let day = whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: sid_of(made.items[1].sid), event: whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "e", color: "" } })?
+    let day = whiteboard.canvas.CanvasApi.event_put(whiteboard.canvas.EventPut { item_sid: sid_of(made.items[1].sid), event: whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "e", time: "20:30", notes: "**bring** cake", color: "" } })?
+    if day.calendar is .Some(c) { must((c.events.any() { e => e.time == "20:30" && e.notes == "**bring** cake" }), "an event keeps its time and notes")? }
     must(day.calendar is .Some(_), "no calendar")?
     let said_it = whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: "", parent_sid: "", text: "test_" })?
     must(whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: sid_of(said_it.sid), resolved: .Some(true) })?.resolved, "not resolved")?
     must(whiteboard.talk.TalkApi.comment_remove(sid_of(said_it.sid))? == 1, "the comment stayed")?
+    // What the first hero_whiteboard could do besides items.
+    must(whiteboard.board.BoardApi.templates()?.len() == 6, "not six templates")?
+    let from_it = whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ flow chart", template: .Flowchart })?
+    must(whiteboard.canvas.CanvasApi.canvas_open(sid_of(from_it.sid))?.connectors.len() == 5, "a flowchart without its arrows")?
+    let _ = whiteboard.board.BoardApi.board_trash(sid_of(from_it.sid))?
+    must(whiteboard.board.BoardApi.board_purge(sid_of(from_it.sid))?, "the board of a template stayed")?
+    let tinted = whiteboard.canvas.CanvasApi.kanban_edit(whiteboard.canvas.KanbanEdit { item_sid: sid_of(made.items[0].sid), tinted: .Some(true) })?
+    must((tinted.kanban is .Some(x) && x.tinted && x.columns.len() == 3), "a setting changed the columns")?
+    let weekly = whiteboard.canvas.CanvasApi.calendar_edit(whiteboard.canvas.CalendarEdit { item_sid: sid_of(made.items[1].sid), r#view: .Some(.Week) })?
+    must((weekly.calendar is .Some(x) && x.r#view == .Week && x.events.len() == 1), "a setting changed the events")?
+    must(whiteboard.session.SessionApi.burst(whiteboard.session.BurstSay { board_sid: b.clone(), emoji: "🎉" })?.emoji == "🎉", "no burst")?
     let me = whiteboard.users.UsersApi.me()?
     must(whiteboard.users.UsersApi.me_edit(whiteboard.users.MeEdit { name: .Some("Test") })?.sid == me.sid, "another user after an edit")?
+    let liked = whiteboard.users.UsersApi.preferences()?
+    must(whiteboard.users.UsersApi.preferences_edit(whiteboard.users.PreferencesEdit { scroll_zooms: .Some(!liked.scroll_zooms) })?.scroll_zooms != liked.scroll_zooms, "an edit of the preferences is lost")?
+    must(whiteboard.users.UsersApi.preferences_edit(whiteboard.users.PreferencesEdit { scroll_zooms: .Some(liked.scroll_zooms) })? .scroll_zooms == liked.scroll_zooms, "the preferences do not go back")?
     must(whiteboard.users.UsersApi.people(b)?.len() == 1, "who made it is not there")?
     let put = whiteboard.share.ShareApi.member_put(whiteboard.share.MemberPut { board_sid: b.clone(), user_sid: sid_of(me.sid), role: .Editor })?
     must(put.role == .Editor && whiteboard.share.ShareApi.members(b)?.len() == 1, "no member")?
@@ -289,7 +304,73 @@ priv fn purge() -> u64 needs { All } fails { rpcbin.Fault } {
     all.len()
 }
 
-priv fn run(what: str, service: str, n: u64) needs { std.sys.Net, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+/// A board with every kind of item, every setting that is not the normal one, and all that can be said on it.
+priv fn full() -> str needs { All } fails { rpcbin.Fault } {
+    let b = board("test_ full: it's \"all\" \\ of it")?
+    let _ = whiteboard.board.BoardApi.board_edit(whiteboard.board.BoardEdit { sid: b.clone(), description: .Some("two\nlines"), background: .Some(whiteboard.board.Background { color: "#fdf6e3", pattern: .Grid, image: "https://example.com/a.png", theme: .Warm }) })?
+    let c = step(b)
+    let kinds: Vec<whiteboard.canvas.ItemKind> = [.Frame, .Sticky, .Text, .Shape, .Document, .Drawing, .Image, .Emoji, .Kanban, .Mindmap, .Calendar, .Webpage]
+    for n in 0..kinds.len() {
+        let i = item(kinds[n], "It's {{n}} \\ \"$n\"\n\t# é 🎉")
+        i.place = whiteboard.canvas.Place { x: n.to_f64() * -210.5, y: 0.1, width: 190.0, height: 120.25, rotation: 12.5 }
+        i.z = n.to_f64()
+        i.link = "https://example.com/?a=1&b='2'"
+        i.look = whiteboard.canvas.Look { fill: "#fff3a3", stroke: "#112233", stroke_width: 0.0, dash: .Dotted, opacity: 0.0, text_color: "#445566", font: .Mono, font_size: 31.5, bold: true, italic: true, align: .Right, valign: .Bottom }
+        i.locked = n == 2
+        i.hidden = n == 3
+        if n > 0 { i.frame_sid = "new:0" }
+        if n == 4 || n == 5 { i.group = "g" }
+        c.add_items.push(i)
+    }
+    c.add_items[0].frame = .Some(whiteboard.canvas.Frame { slide: 2 })
+    c.add_items[3].shape = .Hexagon
+    c.add_items[5].drawing = .Some(whiteboard.canvas.Drawing { strokes: [whiteboard.canvas.Stroke { points: [0.0, 0.0, 1.25, -3.0] }], highlighter: true })
+    c.add_items[6].image = "https://example.com/b.png"
+    c.add_items[8].kanban = .Some(whiteboard.canvas.Kanban { compact: true, tinted: true, card_height: 60.0, columns: [
+        whiteboard.canvas.KanbanColumn { id: "", title: "To do", color: "#0090ff", limit: 4, cards: [whiteboard.canvas.KanbanCard { id: "", title: "card", notes: "**md**", deadline: "2027-01-31", tags: ["a", "it's"], done: true, color: "#ff0000" }] },
+        whiteboard.canvas.KanbanColumn { id: "", title: "Empty" },
+    ] })
+    c.add_items[9].mindmap = .Some(whiteboard.canvas.Mindmap { direction: .Down, branches: .Elbow, node_width: 200.0, spacing: 1.5, nodes: [
+        whiteboard.canvas.MindmapNode { id: "r", text: "root" }, whiteboard.canvas.MindmapNode { id: "k", parent: "r", text: "kid", color: "#00ff00", notes: "n", link: "https://example.com", collapsed: true },
+    ] })
+    c.add_items[10].calendar = .Some(whiteboard.canvas.Calendar { r#view: .Week, date: "2026-12-31", sunday_first: true, weekends_hidden: true, week_numbers: true, events: [whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "party", color: "#00ff00", time: "20:30", notes: "cake" }] })
+    c.add_connectors = [
+        whiteboard.canvas.Connector { board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { item_sid: "new:1", side: .Right, cap: .Circle }, to: whiteboard.canvas.ConnectorEnd { item_sid: "new:3", side: .Left, cap: .Diamond }, route: .Elbow, label: "it's", stroke: "#123456", stroke_width: 4.0, dash: .Dashed, font_size: 16.0, text_color: "#654321", z: 3.0, bends: [whiteboard.canvas.Bend { x: 1.5, y: 0.0 }] },
+        whiteboard.canvas.Connector { board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { x: 5.0, y: 6.0 }, to: whiteboard.canvas.ConnectorEnd { item_sid: "new:4" }, stroke_width: 0.0 },
+        whiteboard.canvas.Connector { board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { }, to: whiteboard.canvas.ConnectorEnd { x: 0.0, y: 9.0 } },
+    ]
+    let made = whiteboard.canvas.CanvasApi.canvas_change(c)?
+    let sids = [sid_of(i.sid) for i in made.items]
+    let first = sid_of(whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: sids[1].clone(), parent_sid: "", x: 3.5, y: 4.0, text: "why?\n\"so\"" })?.sid)
+    let _ = whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: "", parent_sid: first.clone(), text: "because" })?
+    let _ = whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: first, resolved: .Some(true), size: .Some(2.0), rotation: .Some(15.0) })?
+    let _ = whiteboard.talk.TalkApi.comment_add(whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: "", parent_sid: "", x: 1.0, y: 2.0, text: "on the board" })?
+    let _ = whiteboard.talk.TalkApi.reaction_toggle(whiteboard.talk.ReactionToggle { item_sid: sids[1].clone(), emoji: "👍" })?
+    let vote = sid_of(whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: b.clone(), title: "best", votes_each: 3 })?.sid)
+    let _ = whiteboard.talk.TalkApi.vote_cast(whiteboard.talk.VoteCast { vote_sid: vote.clone(), item_sid: sids[2].clone(), count: 2 })?
+    let _ = whiteboard.talk.TalkApi.vote_close(vote)?
+    let _ = whiteboard.talk.TalkApi.vote_start(whiteboard.talk.VoteStart { board_sid: b.clone(), title: "open", votes_each: 5 })?
+    b
+}
+
+/// A board with this many notes, for a program that has to be cut in parts.
+priv fn large(n: u64) -> str needs { All } fails { rpcbin.Fault } {
+    let b = board("test_ large")?
+    let c = step(b)
+    for i in 0..n { let x = item(.Sticky, "note $i"); x.place.x = i.to_f64() * 10.0; c.add_items.push(x) }
+    let _ = whiteboard.canvas.CanvasApi.canvas_change(c)?
+    b
+}
+
+priv fn gone(b: str) needs { All } fails { rpcbin.Fault } {
+    let _ = whiteboard.board.BoardApi.board_trash(b)?
+    let _ = whiteboard.board.BoardApi.board_purge(b)?
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { rpcbin.Fault } { std.sys.Stdio.write_out(text) catch { _ => fail wrong("nobody reads what is said") } }
+
+/// `more`: the sid of a board, or a number.
+priv fn run(what: str, service: str, more: str) needs { std.sys.Net, std.sys.Env, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
     if what == "wait" { return wait(rpcbin.Peer { service: service.clone(), path: rpcbin.socket_of(service), session: [] })? }
     let peer = peer_of(service)?
     provide {
@@ -300,9 +381,13 @@ priv fn run(what: str, service: str, n: u64) needs { std.sys.Net, std.sys.Env, s
             "steps" => steps(peer)?,
             "rest" => rest()?,
             "stays" => stays()?,
-            "many" => std.sys.Stdio.eprintln("   ${many(peer, n)?} steps, each its own revision"),
+            "many" => std.sys.Stdio.eprintln("   ${many(peer, std.num.parse_u64(more) ?? 1600)?} steps, each its own revision"),
             "crash" => std.sys.Stdio.eprintln("   ${crash(peer)?} answered steps are there whole"),
             "purge" => std.sys.Stdio.eprintln("   ${purge()?} boards purged"),
+            "full" => say(full()?)?,
+            "large" => say(large(std.num.parse_u64(more) ?? 900)?)?,
+            "save" => say(whiteboard.board.BoardApi.board_save(more)?)?,
+            "gone" => gone(more)?,
             _ => fail wrong("no such work: $what"),
         }
     }
@@ -311,7 +396,7 @@ priv fn run(what: str, service: str, n: u64) needs { std.sys.Net, std.sys.Env, s
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
-        if args.len() < 2 { std.sys.Stdio.eprintln("work wait | steps | rest | stays | many | crash | purge SERVICE [N]"); return 2 }
-        try { run(args[0], args[1], if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 1600 })?; 0 } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
+        if args.len() < 2 { std.sys.Stdio.eprintln("work wait | steps | rest | stays | many | crash | purge | full | large | save | gone SERVICE [N or BOARD]"); return 2 }
+        try { run(args[0], args[1], if args.len() > 2 { args[2].clone() } else { "" })?; 0 } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
     }
 }

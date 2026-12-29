@@ -1,0 +1,334 @@
+/// Markdown: from text to pieces, from pieces to places, and from there on the board or in a preview.
+/// A line stays a line, as one types it on a note. What is HTML stays text.
+namespace whiteboard_app
+
+/// Words in one look.
+pub struct Run { pub text: str, pub bold: bool = false, pub soft: bool = false, pub code: bool = false, pub cut: bool = false, pub link: bool = false }
+
+@derive(Copy, Eq) pub enum BlockKind { Para, Heading, Item, Code, Rule, Table }
+
+pub struct Block {
+    pub kind: BlockKind
+    /// Of a heading 1 to 6; of an item how deep.
+    pub level: u64 = 0
+    pub quote: u64 = 0
+    /// `•`, `3.` or a box to tick.
+    pub mark: str = ""
+    pub runs: Vec<Run> = []
+    pub rows: Vec<Vec<Vec<Run>>> = []
+    pub code: str = ""
+}
+
+@derive(Copy, Eq) pub enum Tint { Plain, Faint, Link }
+
+pub struct Word { pub text: str, pub x: f32, pub y: f32, pub w: f32, pub size: f32, pub face: u8, pub tint: Tint = .Plain, pub cut: bool = false, pub code: bool = false }
+
+/// A bar behind or between words.
+@derive(Copy) pub struct Bar { pub at: ui.Rect, pub strong: bool }
+
+pub struct Sheet { pub words: Vec<Word> = [], pub bars: Vec<Bar> = [], pub h: f32 = 0.0 }
+
+/// Is there anything in it that Markdown would change?
+pub fn is_marked(text: str) -> bool {
+    for i in 0..text.len() { let b = text.byte(i); if b == 42 || b == 95 || b == 96 || b == 126 || b == 35 || b == 62 || b == 91 || b == 124 || b == 45 || b == 43 || b == 92 { return true } }
+    for l in text.split("\n") { if number_of(l) > 0 || l.contains("://") { return true } }
+    false
+}
+
+/// How long `12. ` at the start of a line is; 0: there is none.
+pub fn number_of(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) >= 48 && line.byte(n) <= 57 { n += 1 }
+    if n > 0 && n < 6 && n + 1 < line.len() && line.byte(n) == 46 && line.byte(n + 1) == 32 { n + 2 } else { 0 }
+}
+
+pub fn blocks_of(text: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let (quote, depth): (u64, u64) = (0, 0)
+    let mark = ""
+    md.parse_events(text, .Gfm) { batch, mut sc =>
+        for n in 0..batch.events.len() {
+            match batch.events[n] {
+                .Quote { count } => quote += count
+                .EndQuote { count } => quote -= std.num.min(quote, count)
+                .EndList { count, .. } => depth -= std.num.min(depth, count)
+                .EndItem => ()
+                .Item { kind, position, task } => {
+                    if position is .First { .. } { depth += 1 }
+                    mark = match task { .Checked => "☑", .Unchecked => "☐", .None => match kind { .Bullet => "•", .Ordered { start } => "$start." } }
+                }
+                .Heading { level, text: body } => out.push(Block { kind: .Heading, level, quote, runs: runs_of(mut sc, body.slice(batch.text), false) })
+                .Para { text: body, .. } => {
+                    out.push(Block { kind: if depth > 0 { .Item } else { .Para }, level: depth, quote, mark: mark.clone(), runs: runs_of(mut sc, body.slice(batch.text), false) })
+                    mark = ""
+                }
+                .Rule => out.push(Block { kind: .Rule, quote })
+                .Code { text: body, .. } => out.push(Block { kind: .Code, level: depth, quote, code: std.text.trim_end(std.text.from_utf8_lossy(body.slice(batch.text))) })
+                .Raw { text: body } => out.push(Block { kind: .Para, quote, runs: [Run { text: std.text.from_utf8_lossy(body.slice(batch.text)) }] })
+                .Table { text: body, layout } => {
+                    let all_ = body.slice(batch.text)
+                    let rows: Vec<Vec<Vec<Run>>> = []
+                    let first: Vec<Vec<Run>> = []
+                    for i in layout.start..layout.end { first.push(runs_of(mut sc, batch.columns[i].cell.slice(all_), true)) }
+                    let wide = first.len()
+                    rows.push(move first)
+                    let rest = std.text.from_utf8_lossy(all_[std.num.min(layout.body, all_.len())..all_.len()])
+                    for line in rest.split("\n") {
+                        if std.text.trim(line) == "" { continue }
+                        let spans: Vec<md.Span> = []
+                        let bytes = std.bytes.of_str(line)
+                        md.split_table_row(bytes, mut spans)
+                        let row: Vec<Vec<Run>> = []
+                        for k in 0..wide { row.push(if k < spans.len() { runs_of(mut sc, spans[k].slice(bytes), true) } else { [] }) }
+                        rows.push(move row)
+                    }
+                    out.push(Block { kind: .Table, quote, rows: move rows })
+                }
+            }
+        }
+    }
+    out
+}
+
+@derive(Copy) priv struct Now { bold: u64 = 0, soft: u64 = 0, cut: u64 = 0, link: bool = false }
+
+priv fn runs_of(mut sc: md.Inlines, text: [u8], cell: bool) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let now = Now {}
+    if cell { sc.parse_cell(text) { e => run_of(e, mut out, mut now) } } else { sc.parse(text) { e => run_of(e, mut out, mut now) } }
+    out
+}
+
+priv fn run_of(e: md.Inline, mut out: Vec<Run>, mut now: Now) {
+    match e {
+        .Text { text } => out.push(Run { text: std.text.from_utf8_lossy(text), bold: now.bold > 0, soft: now.soft > 0, cut: now.cut > 0, link: now.link })
+        .Code { text } => out.push(Run { text: std.text.from_utf8_lossy(text), code: true, link: now.link })
+        .Html { text } => out.push(Run { text: std.text.from_utf8_lossy(text) })
+        .Autolink { text, .. } => out.push(Run { text: std.text.from_utf8_lossy(text), link: true })
+        .Open { tag } => match tag { .Strong => now.bold += 1, .Em => now.soft += 1, .Del => now.cut += 1 }
+        .Close { tag } => match tag { .Strong => now.bold -= 1, .Em => now.soft -= 1, .Del => now.cut -= 1 }
+        .Link { .. } => now.link = true
+        .EndLink => now.link = false
+        .Image { .. } => out.push(Run { text: "▣ " })
+        .EndImage => ()
+        .Break { .. } => out.push(Run { text: "\n" })
+    }
+}
+
+/// Words, each with the spaces after it.
+priv fn split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let after = false
+    for c in text.chars() {
+        let space = c == ' '
+        if after && !space { out.push(word.clone()); word = "" }
+        word.push_char(c)
+        after = space
+    }
+    if word != "" { out.push(word) }
+    out
+}
+
+/// Runs on as many lines as they need, from `x`,`y` on. Says how high that was.
+priv fn flow(mut v: ui.View<Msg>, mut p: Sheet, runs: Vec<Run>, x: f32, y: f32, wide: f32, size: f32, bold: bool, face: u8, align: whiteboard.canvas.HorizontalAlign) -> f32 {
+    let step = size * 1.35
+    let (dx, top): (f32, f32) = (0.0, y)
+    let first = p.words.len()
+    for r in runs {
+        if r.text == "\n" { line_up(mut p, first, wide, dx, align); first = p.words.len(); dx = 0.0; top += step; continue }
+        let f = if r.code { ui.FACE_MONO } else if r.bold || bold { ui.FACE_BOLD } else if r.soft { ui.FACE_LIGHT } else { face }
+        let pt = if r.code { size * 0.9 } else { size }
+        for word in split_words(r.text) {
+            for part in cut_up(mut v, word, ui.Font.sized(pt, f), wide) {
+                let w = v.measure_text(part, ui.Font.sized(pt, f))
+                if dx > 0.0 && dx + v.measure_text(std.text.trim_end(part), ui.Font.sized(pt, f)) > wide { line_up(mut p, first, wide, dx, align); first = p.words.len(); dx = 0.0; top += step }
+                p.words.push(Word { text: part.clone(), x: x + dx, y: top, w, size: pt, face: f, tint: if r.link { .Link } else if r.cut { .Faint } else { .Plain }, cut: r.cut, code: r.code })
+                dx += w
+            }
+        }
+    }
+    line_up(mut p, first, wide, dx, align)
+    top + step - y
+}
+
+/// A word that is wider than the line, in parts.
+priv fn cut_up(mut v: ui.View<Msg>, word: str, font: ui.Font, wide: f32) -> Vec<str> {
+    if v.measure_text(word, font) <= wide { return [word.clone()] }
+    let out: Vec<str> = []
+    let part = ""
+    for c in word.chars() {
+        let more = part.clone()
+        more.push_char(c)
+        if part != "" && v.measure_text(more, font) > wide { out.push(part.clone()); part = ""; part.push_char(c) } else { part = more }
+    }
+    out.push(part)
+    out
+}
+
+priv fn line_up(mut p: Sheet, first: u64, wide: f32, used: f32, align: whiteboard.canvas.HorizontalAlign) {
+    let by = match align { .Left => 0.0, .Center => (wide - used) / 2.0, .Right => wide - used }
+    if by > 0.0 { for n in first..p.words.len() { p.words[n].x += by } }
+}
+
+/// Everything at its place, for a page this wide. `size` is that of plain text.
+pub fn laid(mut v: ui.View<Msg>, blocks: Vec<Block>, wide: f32, size: f32, face: u8, align: whiteboard.canvas.HorizontalAlign) -> Sheet {
+    let p = Sheet {}
+    let y: f32 = 0.0
+    for n in 0..blocks.len() {
+        let b: view Block = blocks[n]
+        // Points of one list stand closer than parts of a page.
+        if n > 0 { y += if b.kind == .Item && blocks[n - 1].kind == .Item { size * 0.18 } else { size * 0.6 } }
+        let x = b.quote.to_f32() * size + if b.kind == .Item || b.kind == .Code { std.num.max(b.level, 1).to_f32() * size * 1.4 - size * 1.4 } else { 0.0 }
+        let room = std.f32.max(size, wide - x)
+        let from = y
+        match b.kind {
+            .Para => y += flow(mut v, mut p, b.runs, x, y, room, size, false, face, align)
+            .Heading => { let k: f32 = match b.level { 1 => 1.7, 2 => 1.4, 3 => 1.2, _ => 1.05 }; y += flow(mut v, mut p, b.runs, x, y, room, size * k, true, face, align) }
+            .Item => {
+                let in_ = size * if b.mark.len() > 3 { 1.9 } else { 1.4 }
+                if b.mark != "" { p.words.push(Word { text: b.mark.clone(), x, y, w: in_, size, face, tint: if b.mark == "☑" { .Link } else { .Plain } }) }
+                y += flow(mut v, mut p, b.runs, x + in_, y, std.f32.max(size, room - in_), size, false, face, .Left)
+            }
+            .Rule => { p.bars.push(Bar { at: ui.Rect { x, y: y + size * 0.4, w: room, h: std.f32.max(1.0, size * 0.08) }, strong: true }); y += size * 0.8 }
+            .Code => {
+                let pt = size * 0.88
+                let lines = wrapped(mut v, b.code, ui.Font.sized(pt, ui.FACE_MONO), room - size * 1.2)
+                let h = lines.len().to_f32() * pt * 1.4 + size * 0.9
+                p.bars.push(Bar { at: ui.Rect { x, y, w: room, h }, strong: false })
+                for k in 0..lines.len() { p.words.push(Word { text: lines[k].clone(), x: x + size * 0.6, y: y + size * 0.45 + k.to_f32() * pt * 1.4, w: room, size: pt, face: ui.FACE_MONO }) }
+                y += h
+            }
+            .Table => if b.rows.len() > 0 && b.rows[0].len() > 0 {
+                let cols = b.rows[0].len()
+                let each = room / cols.to_f32()
+                for k in 0..b.rows.len() {
+                    let high: f32 = 0.0
+                    for c in 0..cols { high = std.f32.max(high, flow(mut v, mut p, b.rows[k][c], x + each * c.to_f32() + size * 0.4, y + size * 0.3, std.f32.max(size, each - size * 0.8), size * 0.95, k == 0, face, .Left)) }
+                    y += high + size * 0.6
+                    p.bars.push(Bar { at: ui.Rect { x, y, w: room, h: std.f32.max(1.0, size * if k == 0 { 0.1 } else { 0.05 }) }, strong: true })
+                }
+            }
+        }
+        for q in 0..b.quote { p.bars.push(Bar { at: ui.Rect { x: q.to_f32() * size, y: from, w: std.f32.max(1.5, size * 0.18), h: y - from }, strong: true }) }
+    }
+    p.h = y
+    p
+}
+
+/// Paints a page at a place, and nothing under `bottom`.
+pub fn paint_page(mut v: ui.View<Msg>, p: Sheet, x: f32, y: f32, bottom: f32, ink: ui.Color, link: ui.Color) {
+    for b in p.bars { if y + b.at.y < bottom { fill(mut v, ui.Rect { x: x + b.at.x, y: y + b.at.y, w: b.at.w, h: std.f32.min(b.at.h, bottom - y - b.at.y) }, ink.scale_alpha(if b.strong { 0.28 } else { 0.08 }), if b.strong { 0.0 } else { std.f32.min(b.at.h, 6.0) }) } }
+    for w in p.words {
+        let high = w.size * 1.35
+        if y + w.y + high > bottom + high * 0.4 { continue }
+        let at_ = ui.Rect { x: x + w.x, y: y + w.y, w: w.w, h: high }
+        if w.code { fill(mut v, ui.Rect { x: at_.x - 1.0, y: at_.y + high * 0.08, w: at_.w + 2.0, h: high * 0.84 }, ink.scale_alpha(0.1), 3.0) }
+        let color = match w.tint { .Plain => ink, .Faint => ink.scale_alpha(0.55), .Link => link }
+        said_at(mut v, w.text, at_, w.size, w.face, color, .Start)
+        if w.cut { fill(mut v, ui.Rect { x: at_.x, y: at_.y + high * 0.52, w: at_.w, h: std.f32.max(1.0, w.size * 0.07) }, color, 0.0) }
+        if w.tint == .Link && w.text != "☑" { fill(mut v, ui.Rect { x: at_.x, y: at_.y + high * 0.88, w: at_.w, h: std.f32.max(0.75, w.size * 0.05) }, color.scale_alpha(0.6), 0.0) }
+    }
+}
+
+/// Text in a box as Markdown. `shrink`: smaller until all of it fits, as on a note.
+pub fn marked(mut v: ui.View<Msg>, text: str, at_: ui.Rect, size: f32, face: u8, ink: ui.Color, link: ui.Color, align: whiteboard.canvas.HorizontalAlign, valign: whiteboard.canvas.VerticalAlign, shrink: bool) {
+    if !is_marked(text) { return words(mut v, text, at_, size, face, ink, align, valign, shrink) }
+    if text == "" || size < 2.5 || at_.w < 4.0 || at_.h < 3.0 { return }
+    let blocks = blocks_of(text)
+    let pt = size
+    let p = laid(mut v, blocks, at_.w, pt, face, align)
+    if shrink { while p.h > at_.h && pt > size * 0.35 { pt *= 0.88; p = laid(mut v, blocks, at_.w, pt, face, align) } }
+    let y = at_.y + match valign { .Top => 0.0, .Middle => std.f32.max(0.0, (at_.h - p.h) / 2.0), .Bottom => std.f32.max(0.0, at_.h - p.h) }
+    paint_page(mut v, p, at_.x, y, at_.y + at_.h, ink, link)
+}
+
+/// About how high a text is on the board. Only the window can measure, this is for what is stored.
+pub fn high_of(text: str, wide: f64, size: f64) -> f64 {
+    let h = 0.0
+    for l in text.split("\n") {
+        let k: f64 = if l.starts_with("# ") { 1.7 } else if l.starts_with("## ") { 1.4 } else if l.starts_with("### ") { 1.2 } else { 1.0 }
+        let rows = std.f64.floor(l.len().to_f64() * size * k * 0.52 / std.f64.max(wide, size)) + 1.0
+        h += if l == "" { size * 0.6 } else { rows * size * k * 1.35 }
+    }
+    h
+}
+
+// ── writing it ──────────────────────────────────────────────────────────────
+
+@derive(Copy, Eq) pub enum Style { Bold, Italic, Strike, Code, Heading, Points, Numbers, Tasks, Quote, Link }
+
+/// The other side of the text that is typed: `from` to `to` becomes `text`, and `a` to `b` is selected.
+priv fn put_in(mut s: hero.TextAreaState, start: u64, end: u64, text: str, a: u64, b: u64) {
+    let _ = s.apply(ui.FieldChange { operation: .Paste, selection: ui.FieldSelection { anchor: start, caret: end }, text: text.clone() })
+    let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.FieldSelection { anchor: a, caret: b } })
+}
+
+/// The caret after the last sign.
+pub fn at_end(mut s: hero.TextAreaState) { let n = s.value().len(); let _ = s.apply(ui.FieldChange { operation: .Select, selection: ui.FieldSelection { anchor: n, caret: n } }) }
+
+/// Gives the selected words or lines a look, or takes it away when they have it.
+pub fn restyle(mut s: hero.TextAreaState, how: Style) {
+    let text = s.value().to_owned()
+    let r = s.range()
+    let (a, b) = (std.num.min(r.anchor, r.caret), std.num.max(r.anchor, r.caret))
+    let token = match how { .Bold => "**", .Italic => "*", .Strike => "~~", .Code => "`", _ => "" }
+    if token != "" {
+        let n = token.len()
+        let inner = text[a..b].clone()
+        // `*` around it may be half of `**`.
+        let around = a >= n && b + n <= text.len() && text[a - n..a] == token && text[b..b + n] == token && !(how == .Italic && a >= 2 && text.byte(a - 2) == 42 && !(a >= 3 && text.byte(a - 3) == 42))
+        if around { put_in(mut s, a - n, b + n, inner, a - n, b - n) } else { put_in(mut s, a, b, "$token$inner$token", a + n, b + n) }
+        return
+    }
+    if how == .Link { let inner = text[a..b].clone(); let m = inner.len(); put_in(mut s, a, b, "[$inner](https://)", if m == 0 { a + 1 } else { a + m + 3 }, if m == 0 { a + 1 } else { a + m + 11 }); return }
+    let start = line_start(text, a)
+    let end = b
+    while end < text.len() && text.byte(end) != 10 { end += 1 }
+    let lines: Vec<str> = text[start..end].clone().split("\n")
+    let all_have = !lines.any() { l => !has(l, how) }
+    let out: Vec<str> = []
+    for k in 0..lines.len() {
+        let bare = lines[k][start_of(lines[k])..lines[k].len()].clone()
+        out.push(match how {
+            // One press more is one size smaller, and then plain.
+            .Heading => if lines[k].starts_with("### ") { bare } else if lines[k].starts_with("## ") { "### $bare" } else if lines[k].starts_with("# ") { "## $bare" } else { "# $bare" }
+            _ => if all_have { bare } else { match how { .Points => "- $bare", .Numbers => "${k + 1}. $bare", .Tasks => "- [ ] $bare", _ => "> $bare" } }
+        })
+    }
+    let new = std.text.join(out, "\n")
+    let to = start + new.len()
+    put_in(mut s, start, end, new, if a == b { to } else { start }, to)
+}
+
+pub fn line_start(text: str, at_: u64) -> u64 { let n = at_; while n > 0 && text.byte(n - 1) != 10 { n -= 1 }; n }
+
+/// How long the sign at the start of a line is: of a title, a point, a number, a task or a quote.
+pub fn start_of(l: str) -> u64 {
+    for x in ["- [ ] ", "- [x] ", "### ", "## ", "# ", "- ", "* ", "> "] { if l.starts_with(x) { return x.len() } }
+    number_of(l)
+}
+
+priv fn has(l: str, how: Style) -> bool {
+    let task = l.starts_with("- [ ] ") || l.starts_with("- [x] ")
+    match how { .Points => l.starts_with("- ") && !task, .Numbers => number_of(l) > 0, .Tasks => task, .Quote => l.starts_with("> "), _ => false }
+}
+
+/// What was typed. A new line in a list begins with the sign of the list, and an empty point ends it.
+pub fn typed_in(mut s: hero.TextAreaState, c: ui.FieldChange) {
+    let r = c.selection
+    if c.operation is .Type && c.text == "\n" && r.anchor == r.caret && r.caret <= s.value().len() {
+        let text = s.value().to_owned()
+        let start = line_start(text, r.caret)
+        let line = text[start..r.caret].clone()
+        let n = start_of(line)
+        if n > 0 && !line.starts_with("#") {
+            if n == line.len() { put_in(mut s, start, r.caret, "", start, start); return }
+            let sign = if number_of(line) > 0 { "${(std.text.parse_u64(line[0..n - 2]) ?? 0) + 1}. " } else if line.starts_with("- [") { "- [ ] " } else { line[0..n].clone() }
+            let to = r.caret + 1 + sign.len()
+            put_in(mut s, r.caret, r.caret, "\n$sign", to, to)
+            return
+        }
+    }
+    let _ = s.apply(c)
+}

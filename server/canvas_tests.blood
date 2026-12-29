@@ -143,6 +143,48 @@ test "every limit of an item holds" {
     }
 }
 
+/// The fields of a mindmap, event and line as they were before one could say how they look.
+@derive(store.Obin) struct OldMindmap { direction: whiteboard.canvas.MindmapDirection = .Down, nodes: std.Vec<whiteboard.canvas.MindmapNode> = [] }
+@derive(store.Obin) struct OldEvent { id: str = "", date: str = "", title: str = "", color: str = "" }
+
+test "what was stored before a field was there looks as it did, and can be changed" {
+    let old = store.row_bytes(OldMindmap { nodes: [whiteboard.canvas.MindmapNode { id: "1", text: "root" }] })
+    let m: whiteboard.canvas.Mindmap = store.row_of(old)?
+    assert m.nodes.len() == 1 && m.direction == .Down && m.node_width == 0.0 && m.spacing == 0.0 && m.branches == .Curved
+    let day = store.row_bytes(OldEvent { id: "1", date: "2026-12-31", title: "party" })
+    let e: whiteboard.canvas.CalendarEvent = store.row_of(day)?
+    assert e.title == "party" && e.time == "" && e.notes == ""
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = sid_of_row(new_board("test_ a", "")?.sid)
+        let i = item(.Mindmap, "", "")
+        i.mindmap = .Some(m.clone())
+        assert put_one(b, i) == ""
+        i.mindmap = .Some(whiteboard.canvas.Mindmap { nodes: m.nodes.clone(), node_width: 20.0 })
+        assert put_one(b, i).contains("node_width")
+        i.mindmap = .Some(whiteboard.canvas.Mindmap { nodes: m.nodes.clone(), spacing: 9.0 })
+        assert put_one(b, i).contains("spacing")
+        let c = item(.Calendar, "", "")
+        for (time, ok) in [("09:30", true), ("23:59", true), ("24:00", false), ("9:30", false), ("soon", false), ("", true)] {
+            c.calendar = .Some(whiteboard.canvas.Calendar { events: [whiteboard.canvas.CalendarEvent { id: "", date: "2026-12-31", title: "x", time: time.clone() }] })
+            assert (put_one(b, c) == "") == ok
+        }
+        let k = item(.Kanban, "", "")
+        k.kanban = .Some(whiteboard.canvas.Kanban { columns: [whiteboard.canvas.KanbanColumn { id: "", title: "a", cards: [whiteboard.canvas.KanbanCard { id: "", title: "x", color: "red" }] }] })
+        assert put_one(b, k).contains("color")
+        let two = step(b)
+        two.add_items = [item(.Sticky, "x", ""), item(.Sticky, "y", "")]
+        two.add_connectors = [line("new:0", "new:1")]
+        let l = change(the_box(), two)?.connectors[0].clone()
+        let now = step(b)
+        now.edit_connectors = [whiteboard.canvas.ConnectorEdit { sid: sid_of_row(l.sid), font_size: .Some(22.0), text_color: .Some("#112233") }]
+        let r = change(the_box(), now)?.connectors[0].clone()
+        assert r.font_size == 22.0 && r.text_color == "#112233" && r.label == l.label
+        now.edit_connectors = [whiteboard.canvas.ConnectorEdit { sid: sid_of_row(l.sid), text_color: .Some("blue") }]
+        assert refusal(the_box(), now).contains("text_color")
+    }
+}
+
 test "each kind is made with what it needs" {
     provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?

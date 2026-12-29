@@ -31,6 +31,20 @@ pub fn mine() -> User needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller 
 }
 pub fn my_sid() -> str needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault } { (mine()?.sid ?? "").clone() }
 
+/// The user here who is this person: known by a key, or else the caller.
+pub fn same_as(p: whiteboard.talk.Person) -> str needs { sql.Db, store.Place, std.sys.Clock, rpcbin.Caller } fails { rpcbin.Fault } {
+    if !p.identity.starts_with("user:") && !p.identity.starts_with("peer:") { return my_sid()? }
+    let all = store.having<User>([store.word_cell("identity", p.identity)])?
+    if all.len() > 0 { return (all[0].sid ?? "").clone() }
+    store.set(User { name: p.name.clone(), color: p.color.clone(), identity: p.identity.clone() })?
+}
+
+/// What a user likes, or the defaults when nothing was said yet.
+priv fn liked(user_sid: str) -> Preferences needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    for p in store.having<Preferences>([store.word_cell("user_sid", user_sid)])? { return p.clone() }
+    Preferences { user_sid: user_sid.clone() }
+}
+
 pub layer UsersApi.Live: UsersApi needs { whiteboard.Work } {
     fn me() -> User fails { rpcbin.Fault } { mine()? }
     fn me_edit(req: MeEdit) -> User fails { rpcbin.Fault } {
@@ -39,6 +53,14 @@ pub layer UsersApi.Live: UsersApi needs { whiteboard.Work } {
         if req.color is .Some(v) { u.color = v.clone() }
         if req.avatar is .Some(v) { u.avatar = v.clone() }
         store.put(u)?
+    }
+    fn preferences() -> Preferences fails { rpcbin.Fault } { if known()? is .Some(u) { liked(u.sid ?? "")? } else { Preferences { user_sid: "" } } }
+    fn preferences_edit(req: PreferencesEdit) -> Preferences fails { rpcbin.Fault } {
+        let p = liked(my_sid()?)?
+        if req.scroll_reversed is .Some(v) { p.scroll_reversed = v }
+        if req.scroll_zooms is .Some(v) { p.scroll_zooms = v }
+        if req.dark is .Some(v) { p.dark = v }
+        store.put(p)?
     }
     fn people(board_sid: str) -> std.Vec<User> fails { rpcbin.Fault } {
         let _ = whiteboard.need_board(board_sid, .Viewer)?

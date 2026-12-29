@@ -1,0 +1,96 @@
+/// What a new board can begin with. It is put on the board as a document is.
+namespace whiteboard.board
+
+pub fn all_templates() -> std.Vec<Template> {
+    [
+        Template { name: .Blank, title: "Blank board", about: "Room for anything" }
+        Template { name: .Brainstorm, title: "Brainstorm", about: "Ideas on notes, by theme" }
+        Template { name: .Retrospective, title: "Retrospective", about: "What went well, and what next" }
+        Template { name: .Kanban, title: "Kanban", about: "Work, from to-do to done" }
+        Template { name: .Mindmap, title: "Mindmap", about: "One thought, and its branches" }
+        Template { name: .Flowchart, title: "Flowchart", about: "Steps and decisions" }
+    ]
+}
+priv fn title_of(t: TemplateName) -> str {
+    for x in all_templates() { if x.name == t { return x.title.clone() } }
+    ""
+}
+
+priv fn blank(kind: whiteboard.canvas.ItemKind, move place: whiteboard.canvas.Place) -> whiteboard.canvas.Item {
+    whiteboard.canvas.Item { board_sid: "", kind, place, look: whiteboard.canvas.Look {} }
+}
+
+priv fn column(title: str, color: str) -> whiteboard.canvas.KanbanColumn { whiteboard.canvas.KanbanColumn { id: "", title: title.clone(), color: color.clone() } }
+
+priv fn a_kanban() -> whiteboard.canvas.Item {
+    let i = blank(.Kanban, whiteboard.canvas.Place { x: 0.0, y: 0.0, width: 860.0, height: 560.0 })
+    i.text = "Work"
+    i.kanban = .Some(whiteboard.canvas.Kanban { columns: [column("To do", "#6b7280"), column("Doing", "#3b82f6"), column("Done", "#22c55e")] })
+    i
+}
+
+/// As large as the window draws it; a test of the window holds the two together.
+priv fn a_mindmap() -> whiteboard.canvas.Item {
+    let i = blank(.Mindmap, whiteboard.canvas.Place { x: 0.0, y: 0.0, width: 356.0, height: 94.0 })
+    i.text = "Mindmap"
+    i.mindmap = .Some(whiteboard.canvas.Mindmap { nodes: [whiteboard.canvas.MindmapNode { id: "n0", text: "Main idea", color: "#8b5cf6" }, whiteboard.canvas.MindmapNode { id: "n1", parent: "n0", text: "First branch", color: "#3b82f6" }, whiteboard.canvas.MindmapNode { id: "n2", parent: "n0", text: "Second branch", color: "#22c55e" }] })
+    i
+}
+
+priv fn framed(x: f64, title: str, notes: std.Vec<str>, color: str, mut out: std.Vec<whiteboard.canvas.Item>) {
+    let f = blank(.Frame, whiteboard.canvas.Place { x, y: 0.0, width: 460.0, height: 620.0 })
+    f.text = title.clone()
+    f.frame = .Some(whiteboard.canvas.Frame { slide: (out.count() { i => i.kind == .Frame } + 1).to_u32() })
+    let at_ = out.len()
+    out.push(move f)
+    for n in 0..notes.len() {
+        let i = blank(.Sticky, whiteboard.canvas.Place { x: x + 30.0 + (n % 2).to_f64() * 206.0, y: 40.0 + (n / 2).to_f64() * 206.0, width: 190.0, height: 190.0 })
+        i.look.fill = color.clone()
+        i.look.font_size = 20.0
+        i.text = notes[n].clone()
+        i.frame_sid = "new:$at_"
+        i.z = out.len().to_f64()
+        out.push(move i)
+    }
+}
+
+priv fn box(x: f64, y: f64, shape: whiteboard.canvas.ShapeKind, text: str, fill: str) -> whiteboard.canvas.Item {
+    let i = blank(.Shape, whiteboard.canvas.Place { x, y, width: 190.0, height: if shape == .Diamond { 130.0 } else { 84.0 } })
+    i.shape = shape
+    i.text = text.clone()
+    i.look.fill = fill.clone()
+    i.look.stroke = "#334155"
+    i
+}
+
+priv fn arrow(a: str, b: str, label: str) -> whiteboard.canvas.Connector {
+    whiteboard.canvas.Connector { board_sid: "", r#from: whiteboard.canvas.ConnectorEnd { item_sid: a.clone() }, to: whiteboard.canvas.ConnectorEnd { item_sid: b.clone(), cap: .Arrow }, label: label.clone(), route: .Elbow }
+}
+
+pub fn from_template(t: TemplateName) -> whiteboard.Document {
+    let c = whiteboard.Document { version: 2, name: "", background: Background {} }
+    match t {
+        .Brainstorm => {
+            framed(0.0, "Ideas", ["What if we…", "", "", ""], "#fff3a3", mut c.items)
+            framed(500.0, "Worth a try", ["", ""], "#bcd9ff", mut c.items)
+            framed(1000.0, "Next steps", ["", ""], "#b5ead7", mut c.items)
+        }
+        .Retrospective => {
+            framed(0.0, "Went well", ["", ""], "#b5ead7", mut c.items)
+            framed(500.0, "Could be better", ["", ""], "#ffb3ba", mut c.items)
+            framed(1000.0, "We will do", ["", ""], "#bcd9ff", mut c.items)
+        }
+        .Kanban => c.items = [a_kanban()]
+        .Mindmap => c.items = [a_mindmap()]
+        .Flowchart => {
+            c.items = [box(0.0, 0.0, .Ellipse, "Start", "#b5ead7"), box(0.0, 160.0, .Rectangle, "Do the work", "#bcd9ff"), box(0.0, 320.0, .Diamond, "Is it good?", "#fff3a3"), box(0.0, 530.0, .Ellipse, "Done", "#b5ead7"), box(320.0, 343.0, .Rectangle, "Make it better", "#ffd6a5")]
+            c.connectors = [arrow("new:0", "new:1", ""), arrow("new:1", "new:2", ""), arrow("new:2", "new:3", "yes"), arrow("new:2", "new:4", "no"), arrow("new:4", "new:1", "")]
+            c.connectors[4].r#from.side = .Top
+            c.connectors[4].to.side = .Right
+        }
+        .Blank => ()
+    }
+    // A name inside a document is that of a row in it.
+    for n in 0..c.items.len() { c.items[n].sid = .Some("new:$n") }
+    c
+}
