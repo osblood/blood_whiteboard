@@ -41,7 +41,7 @@ priv fn of_kind(all: Vec<whiteboard.canvas.Item>, kind: whiteboard.canvas.ItemKi
 }
 
 test "a whole board of hero_whiteboard comes over, each kind with all it has" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = imported(OLD)?
         assert b.name == "test_ old"
@@ -91,7 +91,7 @@ test "a whole board of hero_whiteboard comes over, each kind with all it has" {
 }
 
 test "what is exported and imported again is the same" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let first = document_of(imported(OLD)?)?
         let second = document_of(imported(std.json.encode(first))?)?
@@ -127,7 +127,7 @@ priv fn bare(d: Document) -> Vec<str> {
 }
 
 test "a file that is wrong is refused, and leaves no board" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let taken: Vec<str> = []
         for text in ["", "[]", "null", "{}", "{\"version\":3}", "{\"version\":1}", "{\"version\":1,\"objects\":[1]}", "{\"version\":1,\"objects\":[{\"type\":\"sticky\"]}", "{\"version\":2}", "{\"version\":2,\"name\":\"x\",\"background\":{},\"items\":[{}]}"] {

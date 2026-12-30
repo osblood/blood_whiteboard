@@ -19,7 +19,7 @@ priv fn heard<T>(name: str, needs: Needs, r: std.Result<T, rpcbin.Fault>) -> Sai
 
 /// A board with one of each thing, made by this Hero.
 priv struct Stage { priv b: str, priv spare: str, priv workspace: str, priv note: str, priv kanban: str, priv column: str, priv map: str, priv calendar: str, priv vote: str, priv version: str, priv link: str, priv old_link: str, priv friend: str }
-priv fn stage() -> Stage needs { Work } fails { rpcbin.Fault } {
+priv fn stage() -> Stage needs { Work, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault } {
     provide { AllDomains } {
         let b = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ stage" })?.sid)
         let spare = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ spare" })?.sid)
@@ -43,7 +43,7 @@ priv fn lines(all: Vec<str>) -> str { let out = ""; for x in all { out.push(x); 
 priv fn sid_of_row(sid: Option<str>) -> str { (sid ?? "").clone() }
 
 /// Calls every method once. The order is so that no call takes away what a later one needs.
-priv fn all_calls(s: Stage) -> Vec<Said> needs { Work } {
+priv fn all_calls(s: Stage) -> Vec<Said> needs { Work, std.sys.Fs, std.sys.Stdio } {
     provide { AllDomains } {
         let b = s.b.clone()
         let one = step(b)
@@ -117,18 +117,18 @@ priv fn all_calls(s: Stage) -> Vec<Said> needs { Work } {
 }
 priv fn said_on(b: str, on: str, parent: str, text: str) -> whiteboard.talk.CommentAdd { whiteboard.talk.CommentAdd { board_sid: b.clone(), item_sid: on.clone(), parent_sid: parent.clone(), x: 0.0, y: 0.0, text: text.clone() } }
 /// The comment is one of the caller, put there without the method, so only the edit is what is tried.
-priv fn own_comment(s: Stage) -> str needs { Work } fails { rpcbin.Fault } {
+priv fn own_comment(s: Stage) -> str needs { Work, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault } {
     store.set(whiteboard.talk.Comment { board_sid: s.b.clone(), item_sid: "", parent_sid: "", x: 0.0, y: 0.0, text: "mine", resolved: false, author: whiteboard.users.my_sid()? })?
 }
-priv fn edit_own(s: Stage) -> std.Result<whiteboard.talk.Comment, rpcbin.Fault> needs { Work, whiteboard.talk.TalkApi } {
+priv fn edit_own(s: Stage) -> std.Result<whiteboard.talk.Comment, rpcbin.Fault> needs { Work, whiteboard.talk.TalkApi, std.sys.Fs, std.sys.Stdio } {
     try { whiteboard.talk.TalkApi.comment_edit(whiteboard.talk.CommentEdit { sid: own_comment(s)?, text: .Some("changed") })? }
 }
-priv fn remove_own(s: Stage) -> std.Result<u32, rpcbin.Fault> needs { Work, whiteboard.talk.TalkApi } {
+priv fn remove_own(s: Stage) -> std.Result<u32, rpcbin.Fault> needs { Work, whiteboard.talk.TalkApi, std.sys.Fs, std.sys.Stdio } {
     try { whiteboard.talk.TalkApi.comment_remove(own_comment(s)?)? }
 }
 
 /// What went other than the list says, for somebody with this role; `.None`: no role at all.
-priv fn differs(who: rpcbin.SessionInfo, role: Option<whiteboard.share.Role>, has: u64) -> Vec<str> needs { Box } fails { rpcbin.Fault } {
+priv fn differs(who: rpcbin.SessionInfo, role: Option<whiteboard.share.Role>, has: u64) -> Vec<str> needs { Box, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault } {
     let s = provide { rpcbin.Caller.Is(the_box()) } { stage()? }
     provide { rpcbin.Caller.Is(who) } {
         if role is .Some(r) { let _ = store.set(whiteboard.share.Member { board_sid: s.b.clone(), user_sid: whiteboard.users.my_sid()?, role: r })? }
@@ -142,31 +142,31 @@ priv fn differs(who: rpcbin.SessionInfo, role: Option<whiteboard.share.Role>, ha
 }
 
 test "somebody without a role may do nothing on a board" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         assert lines(differs(person("aa11"), .None, 0)?) == ""
     }
 }
 test "a viewer looks, and changes nothing" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         assert lines(differs(person("aa11"), .Some(.Viewer), 1)?) == ""
     }
 }
 test "a commenter also talks" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         assert lines(differs(person("aa11"), .Some(.Commenter), 2)?) == ""
     }
 }
 test "an editor also changes the board, and does not manage it" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         assert lines(differs(person("aa11"), .Some(.Editor), 3)?) == ""
     }
 }
 test "this Hero and its admins may do everything" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         assert lines(differs(the_box(), .None, 4)?) == ""
         let admin = person("ad00")
@@ -176,7 +176,7 @@ test "this Hero and its admins may do everything" {
 }
 
 test "every method of the contract is in the list above" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } {
         ready()?
         let listed: Set<str> = Set.new()
         for x in all_calls(stage()?) { let _ = listed.insert(x.name.clone()) }

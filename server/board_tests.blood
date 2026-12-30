@@ -6,7 +6,7 @@ priv fn why<T>(r: std.Result<T, rpcbin.Fault>) -> str { match r { .Ok(_) => "", 
 priv fn names(all: Vec<whiteboard.board.Board>) -> Vec<str> { [b.name.clone() for b in all] }
 
 test "a workspace has a name of its own, and takes its boards along when it goes" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let w = sid_of_row(whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "  test_ b " })?.sid)
         let _ = whiteboard.board.BoardApi.workspace_make(whiteboard.board.WorkspaceMake { name: "test_ A" })?
@@ -28,7 +28,7 @@ test "a workspace has a name of its own, and takes its boards along when it goes
 }
 
 test "boards stand newest change first, and a star is no change" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let a = sid_of_row(new_board("test_ a", "")?.sid)
         std.sys.Clock.Test.advance(std.time.seconds(5))
@@ -50,7 +50,7 @@ test "boards stand newest change first, and a star is no change" {
 }
 
 test "an edit keeps what it does not name, and moves a board to a workspace where its name is free" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let a = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ a", description: "kept" })?.sid)
         let e = edit(a)
@@ -73,7 +73,7 @@ test "an edit keeps what it does not name, and moves a board to a workspace wher
 }
 
 test "a board comes back from the trash, under another name when its own is taken" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let a = sid_of_row(new_board("test_ a", "")?.sid)
         let _ = whiteboard.board.BoardApi.board_trash(a)?
@@ -90,7 +90,7 @@ test "a board comes back from the trash, under another name when its own is take
 }
 
 test "a purge takes every kind of row along" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let s = stage()?
         let _ = store.set(whiteboard.share.Member { board_sid: s.b.clone(), user_sid: s.friend.clone(), role: .Viewer })?
@@ -110,7 +110,7 @@ test "a purge takes every kind of row along" {
 }
 
 test "a board from a template has its name, and one without a name gets one" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let t = sid_of_row(whiteboard.board.BoardApi.board_make(whiteboard.board.BoardMake { name: "test_ retro", description: "how", is_template: true })?.sid)
         let _ = drawn(t)?

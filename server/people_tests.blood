@@ -2,7 +2,7 @@
 namespace whiteboard
 
 test "a thread stands where its first comment is, and goes with it" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let note = sid_of(drawn(b)?.items[0])
@@ -30,7 +30,7 @@ test "a thread stands where its first comment is, and goes with it" {
 }
 
 test "only who wrote a comment changes its text, and an editor may take it away" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let (ann, ben, eve) = (person("aa11"), person("bb22"), person("ee55"))
@@ -46,7 +46,7 @@ test "only who wrote a comment changes its text, and an editor may take it away"
 }
 
 test "a reaction is there once for each person, and goes when it is given again" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let note = sid_of(drawn(b)?.items[0])
@@ -60,7 +60,7 @@ test "a reaction is there once for each person, and goes when it is given again"
 }
 
 test "a new vote closes the one before, and votes can be taken back" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?
@@ -90,7 +90,7 @@ test "a new vote closes the one before, and votes can be taken back" {
 }
 
 test "who says nothing for 15 seconds is gone, and one window is there once" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let say = whiteboard.session.PresenceSay { board_sid: b.clone(), client: "one", x: 1.0, y: 1.0, view_x: 0.0, view_y: 0.0, presenting: false }
@@ -112,7 +112,7 @@ test "who says nothing for 15 seconds is gone, and one window is there once" {
 }
 
 test "the timer runs out by itself, and tells what it was set to" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         assert !whiteboard.session.SessionApi.timer_get(b)?.running
@@ -130,7 +130,7 @@ test "the timer runs out by itself, and tells what it was set to" {
 }
 
 test "a member is there once with one role, and a member who is taken out sees nothing" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let ann = person("aa11")
@@ -163,7 +163,7 @@ test "a member is there once with one role, and a member who is taken out sees n
 }
 
 test "a link ends at its time, and does not work when it is removed" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let make = whiteboard.share.LinkMake { board_sid: b.clone(), role: .Viewer, expires: .Some(rpcbin.Time { secs: now().to_i64() }) }
@@ -196,7 +196,7 @@ test "a link ends at its time, and does not work when it is removed" {
 }
 
 test "what one likes is of one user, and an edit keeps the rest" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } { provide { rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } { provide { rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let none = whiteboard.users.UsersApi.preferences()?
         assert !none.scroll_reversed && !none.scroll_zooms && !none.dark && none.sid is .None
@@ -211,7 +211,7 @@ test "what one likes is of one user, and an edit keeps the rest" {
 }
 
 test "a caller is one user, also with another name, and people are those of the board" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let me = whiteboard.users.UsersApi.me()?
         assert me.identity == "box"
@@ -237,7 +237,7 @@ test "a caller is one user, also with another name, and people are those of the 
 }
 
 test "health counts what is there, and metrics what was asked" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?
@@ -257,7 +257,7 @@ test "health counts what is there, and metrics what was asked" {
 }
 
 test "what a call tells is what changed, and to the board where it did" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         assert whiteboard.Telling.told().len() == 0

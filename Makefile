@@ -6,7 +6,7 @@
 
 .DEFAULT_GOAL := help
 -include repo.mk
-# The shared libraries, from ../blood_lib into lib/: libs, libs-check, libs-pin (skill blood_lib).
+# The shared libraries, from ../blood_lib into lib/: libs, libs-check, libs-pushed (skill blood_lib).
 include lib.mk
 
 # --- what this repo is (repo.mk may set these) -------------------------------
@@ -115,5 +115,5 @@ logs: ## The last LINES lines
 
 ##@ Repo
 push: libs ## Commit all and push this branch: make push M='why'. Push blood_lib first
-	$(if $(M),@$(MAKE) --no-print-directory libs-pin)
+	$(if $(M),@$(MAKE) --no-print-directory libs-pushed)
 	$(if $(M),lab repo push -m "$(M)" --no-dependents,$(error say why: make push M='...'))

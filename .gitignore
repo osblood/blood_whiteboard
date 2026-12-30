@@ -54,7 +54,7 @@ Thumbs.db
 *.orig
 *.rej
 
-# The libraries: `make libs` brings them from ../blood_lib. lib.rev says which commit.
+# The libraries: `make libs` brings them from ../blood_lib.
 /lib/
 
 # `make` writes the commit in it

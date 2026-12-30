@@ -2,7 +2,7 @@
 namespace whiteboard
 
 test "a board begins with each template, and has what the template says" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let all = whiteboard.board.BoardApi.templates()?
         assert all.len() == 6
@@ -21,7 +21,7 @@ test "a board begins with each template, and has what the template says" {
 }
 
 test "the settings of a part change and its content stays" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let c = step(b)
@@ -42,7 +42,7 @@ test "the settings of a part change and its content stays" {
 }
 
 test "bends, a theme and a background go along with a copy and an export" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?
@@ -61,7 +61,7 @@ test "bends, a theme and a background go along with a copy and an export" {
 }
 
 test "an emoji flies over the board, and nothing of it is kept" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let x = whiteboard.session.SessionApi.burst(whiteboard.session.BurstSay { board_sid: b.clone(), emoji: "🎉" })?

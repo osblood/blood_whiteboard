@@ -4,7 +4,7 @@ namespace whiteboard
 priv fn put_one(b: str, i: whiteboard.canvas.Item) -> str needs { Box } { let c = step(b); c.add_items = [i.clone()]; refusal(the_box(), c) }
 
 test "an edit changes what it names and nothing else" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?
@@ -33,7 +33,7 @@ test "an edit changes what it names and nothing else" {
 }
 
 test "a step without a change makes no revision, and one with a mistake leaves nothing" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?
@@ -58,7 +58,7 @@ priv fn in_one_go(c: whiteboard.canvas.Change) -> whiteboard.canvas.Changed need
 }
 
 test "two people who remove the same thing are both right, and an edit of a line that is gone does nothing" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?
@@ -78,7 +78,7 @@ test "two people who remove the same thing are both right, and an edit of a line
 }
 
 test "a thing of another board cannot be touched, or used" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let a = sid_of_row(new_board("test_ a", "")?.sid)
         let b = sid_of_row(new_board("test_ b", "")?.sid)
@@ -98,7 +98,7 @@ test "a thing of another board cannot be touched, or used" {
 }
 
 test "every limit of an item holds" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let i = item(.Sticky, "x", "")
@@ -154,7 +154,7 @@ test "what was stored before a field was there looks as it did, and can be chang
     let day = store.row_bytes(OldEvent { id: "1", date: "2026-12-31", title: "party" })
     let e: whiteboard.canvas.CalendarEvent = store.row_of(day)?
     assert e.title == "party" && e.time == "" && e.notes == ""
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let i = item(.Mindmap, "", "")
@@ -186,7 +186,7 @@ test "what was stored before a field was there looks as it did, and can be chang
 }
 
 test "each kind is made with what it needs" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let c = step(b)
@@ -206,7 +206,7 @@ test "each kind is made with what it needs" {
 }
 
 test "a column keeps its cards when it is changed or moved, and has a limit" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let c = step(b)
@@ -242,7 +242,7 @@ test "a column keeps its cards when it is changed or moved, and has a limit" {
 }
 
 test "events of a calendar are put, changed and removed" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let c = step(sid_of_row(new_board("test_ a", "")?.sid))
         c.add_items = [item(.Calendar, "c", "")]

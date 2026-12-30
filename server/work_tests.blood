@@ -42,7 +42,7 @@ priv fn drawn(b: str) -> whiteboard.canvas.Changed needs { Box } fails { rpcbin.
 }
 
 test "new things name each other, a removed item takes its lines along, and restore brings all back" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = (new_board("test_ a", "")?.sid ?? "").clone()
         let made = drawn(b)?
@@ -72,7 +72,7 @@ test "new things name each other, a removed item takes its lines along, and rest
 }
 
 test "what changed since a revision, also what went, from memory and from the rows" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = (new_board("test_ a", "")?.sid ?? "").clone()
         let made = drawn(b)?
@@ -105,7 +105,7 @@ priv fn refusal(who: rpcbin.SessionInfo, c: whiteboard.canvas.Change) -> str nee
     match try change(who, c) { .Ok(_) => "", .Err(e) => e.text.clone() }
 }
 test "content that does not fit its kind is refused" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = (new_board("test_ a", "")?.sid ?? "").clone()
         let c = step(b)
@@ -171,14 +171,14 @@ priv fn as_box_canvas(b: str) needs { Box } fails { rpcbin.Fault } {
     } }
 }
 test "cards, columns and nodes are put, moved and removed one by one" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         as_box_canvas((new_board("test_ a", "")?.sid ?? "").clone())?
     }
 }
 
 test "a copy and an export have the same things, and a taken name gets a number" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = new_board("test_ a", "")?
         let sid = (b.sid ?? "").clone()
@@ -198,7 +198,7 @@ test "a copy and an export have the same things, and a taken name gets a number"
 }
 
 test "a file of hero_whiteboard is read" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = imported("""
             {"version":1,"board":{"id":1,"name":"test_ old"},"objects":[
@@ -236,7 +236,7 @@ priv fn follow_link(who: rpcbin.SessionInfo, token: str, password: str) -> str n
     } }
 }
 test "a link lets somebody in with its role, and never takes a role away" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = (new_board("test_ a", "")?.sid ?? "").clone()
         let _ = drawn(b)?
@@ -287,7 +287,7 @@ priv fn versions_work(b: str) needs { Box } fails { rpcbin.Fault } {
     } }
 }
 test "a version brings the same things back, and a purge leaves nothing" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         versions_work((new_board("test_ a", "")?.sid ?? "").clone())?
     }
@@ -297,7 +297,7 @@ priv fn cast(who: rpcbin.SessionInfo, vote: str, item_sid: str, count: u32) -> u
     provide { rpcbin.Caller.Is(who) } { provide { whiteboard.talk.TalkApi.Live } { whiteboard.talk.TalkApi.vote_cast(whiteboard.talk.VoteCast { vote_sid: vote.clone(), item_sid: item_sid.clone(), count })?.ballots.len() } }
 }
 test "an open vote shows only one's own votes, a closed one all" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = (new_board("test_ a", "")?.sid ?? "").clone()
         let one = sid_of(drawn(b)?.items[0])

@@ -14,7 +14,7 @@ test "a row keeps every default that is not empty, and leaves out what is" {
 }
 
 test "a program makes the board, all on it, and what was said" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ Ann's \"plan\" 2027", "")?.sid)
         let made = drawn(b)?
@@ -30,7 +30,7 @@ test "a program makes the board, all on it, and what was said" {
 }
 
 test "of an open vote a program has only the ballots of who saves" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?
@@ -47,7 +47,7 @@ test "of an open vote a program has only the ballots of who saves" {
 }
 
 test "what was said comes back with who said it, and a key that is not known here is made" {
-    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
+    provide { std.sys.Clock.Test, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New, rpcbin.Caller.Is(the_box()) } { provide { AllDomains } {
         ready()?
         let b = sid_of_row(new_board("test_ a", "")?.sid)
         let made = drawn(b)?

@@ -29,7 +29,7 @@ priv fn short_name(m: rpcbin.Method) -> str { let p = m.full.split("/"); "${p[p.
 priv fn only_in_memory(name: str) -> bool { name.starts_with("session/presence_") || name.starts_with("session/timer_") }
 
 /// What runs for each call. A call that writes is one transaction: all of it, or nothing. What is new is told after it.
-pub layer App(methods: Vec<rpcbin.Method>, own: Vec<bool>): rpcbin.Handler needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, rpcbin.Live } {
+pub layer App(methods: Vec<rpcbin.Method>, own: Vec<bool>): rpcbin.Handler needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, rpcbin.Live, std.sys.Fs, std.sys.Stdio } {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         let m = methods[index].clone()
         let name = short_name(m)
@@ -50,14 +50,14 @@ pub layer App(methods: Vec<rpcbin.Method>, own: Vec<bool>): rpcbin.Handler needs
     }
 }
 
-priv fn called(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>, writes: bool) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, rpcbin.Live } fails { rpcbin.Fault, rpcbin.Malformed } {
+priv fn called(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>, writes: bool) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, rpcbin.Live, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed } {
     provide { Telling.New } {
         let out = if writes { written(index, who, params)? } else { answer(index, who, params)? }
         for n in Telling.told() { rpcbin.Live.publish(n.board, n.name, n.json) }
         out
     }
 }
-priv fn written(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, Telling } fails { rpcbin.Fault, rpcbin.Malformed } {
+priv fn written(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, Telling, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed } {
     try {
         sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { answer(index, who, params)? } }?
     } catch {
@@ -72,7 +72,7 @@ pub bundle AllDomains = {
     whiteboard.board.BoardRows.Stored, whiteboard.canvas.CanvasRows.Stored, whiteboard.session.SessionRows.Stored, whiteboard.share.ShareRows.Stored, whiteboard.talk.TalkRows.Stored, whiteboard.users.UsersRows.Stored,
     whiteboard.board.BoardApi.Live, whiteboard.canvas.CanvasApi.Live, whiteboard.session.SessionApi.Live, whiteboard.share.ShareApi.Live, whiteboard.system.SystemApi.Live, whiteboard.talk.TalkApi.Live, whiteboard.users.UsersApi.Live,
 }
-priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, Telling } fails { rpcbin.Fault, rpcbin.Malformed } {
+priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, Telling, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed } {
     provide { rpcbin.Caller.Is(who) } { provide { AllDomains } { rpc_dispatch(index, who, params)? } }
 }
 
