@@ -8,7 +8,8 @@ that is taken. Nothing stays in hero_reflex: the flow and its run are removed. I
 """
 import http.client, json, pathlib, socket, sys, time
 
-SOCKET = pathlib.Path.home() / "hero/var/sockets/local/hero_reflex/rpc.sock"
+# hero_reflex speaks binary only: hero_router translates.
+SOCKET = pathlib.Path.home() / "hero/var/sockets/local/hero_router/rpc.sock"
 ENDED = ("succeeded", "failed", "cancelled", "unknown")
 
 
@@ -21,7 +22,7 @@ class Reflex(http.client.HTTPConnection):
 
 def ask(domain, method, params):
     c = Reflex("local")
-    c.request("POST", f"/api/{domain}/rpc", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+    c.request("POST", f"/local/hero_reflex/api/{domain}/rpc", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
     said = json.loads(c.getresponse().read())
     if "error" in said:
         raise RuntimeError(f"{method}: {said['error']}")
