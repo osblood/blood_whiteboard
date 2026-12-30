@@ -113,6 +113,9 @@ pub fn is_nothing(c: whiteboard.canvas.Change) -> bool {
     c.restore_items.len() + c.restore_connectors.len() + c.add_items.len() + c.add_connectors.len() + c.edit_items.len() + c.edit_connectors.len() + c.remove_items.len() + c.remove_connectors.len() == 0
 }
 
+/// The order in which they were made, as in the service: "10000" comes after "zzzz".
+priv fn by_sid(a: str, b: str) -> Ordering { if a.len() != b.len() { a.len().cmp(b.len()) } else { std.text.cmp(a, b) } }
+
 /// Puts what the service said in the copies. A row with `removed_at` goes away.
 pub fn take_in(mut items: Vec<whiteboard.canvas.Item>, mut lines: Vec<whiteboard.canvas.Connector>, new_items: Vec<whiteboard.canvas.Item>, new_lines: Vec<whiteboard.canvas.Connector>) {
     for n in new_items {
@@ -125,7 +128,7 @@ pub fn take_in(mut items: Vec<whiteboard.canvas.Item>, mut lines: Vec<whiteboard
         if n.removed_at is .Some(_) { lines.retain { i => i.sid != n.sid } }
         else if at_ is .Some(k) { lines[k] = n.clone() } else { lines.push(n.clone()) }
     }
-    items.sort_by() { a, b => let (fa, fb) = (a.kind == .Frame, b.kind == .Frame); if fa != fb { if fa { .Less } else { .Greater } } else if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { std.text.cmp(sid_of(a.sid), sid_of(b.sid)) } }
+    items.sort_by() { a, b => let (fa, fb) = (a.kind == .Frame, b.kind == .Frame); if fa != fb { if fa { .Less } else { .Greater } } else if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { by_sid(sid_of(a.sid), sid_of(b.sid)) } }
 }
 
 /// Copies of items and the lines between them, at another place, as new ones.

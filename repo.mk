@@ -15,6 +15,10 @@ ui: libs ## The window, in target/hboard_ui
 	@mkdir -p target
 	@$(BLOOD_LIB)/scripts/build_window.py hboard_ui.main target/hboard_ui.new && mv -f target/hboard_ui.new target/hboard_ui
 
+# The build farm makes `release` and then this one, and takes the programs that stand in target/.
+.PHONY: app
+app: ui
+
 install-ui: ui ## Build the window and put it in ~/hero/bin, as hboard_ui
 	@mkdir -p $(BIN) && cp target/hboard_ui $(BIN)/hboard_ui.new && mv -f $(BIN)/hboard_ui.new $(BIN)/hboard_ui
 

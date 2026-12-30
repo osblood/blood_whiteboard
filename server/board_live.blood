@@ -5,7 +5,7 @@ priv const FIRST: str = "My workspace"
 
 priv fn tell(b: Board) needs { whiteboard.Telling } { whiteboard.Telling.tell(b.sid ?? "", "board", "{}") }
 priv fn newest_first(mut all: std.Vec<Board>) {
-    all.sort_by { a, b => if a.changed_at == b.changed_at { (b.sid ?? "").cmp(a.sid ?? "") } else { b.changed_at.cmp(a.changed_at) } }
+    all.sort_by { a, b => if a.changed_at == b.changed_at { whiteboard.canvas.by_sid(b.sid ?? "", a.sid ?? "") } else { b.changed_at.cmp(a.changed_at) } }
 }
 pub fn boards_in(workspace_sid: str) -> std.Vec<Board> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Board>([store.word_cell("workspace_sid", workspace_sid)])? }
 

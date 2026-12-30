@@ -313,3 +313,17 @@ test "an open vote shows only one's own votes, a closed one all" {
         } }
     }
 }
+
+test "what lies equally high stays in the order it was made, also where the sids get a character more" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.MemFs, sql.sqlite.Memory, store.Place.Is(NAME, 0), Desk.New(0), Telling.New } {
+        ready()?
+        let b = (new_board("test_ many", "")?.sid ?? "").clone()
+        let c = step(b)
+        // One writer has 1296 sids of four characters: "10000" comes after "zzzz".
+        c.add_items = [item(.Sticky, "$i", "") for i: u64 in 0..1300]
+        change(the_box(), c)?
+        let all = whiteboard.canvas.items_on(b)?
+        assert sid_of(all[0]).len() == 4 && sid_of(all[1299]).len() == 5
+        assert [i.text.clone() for i in all] == ["$i" for i: u64 in 0..1300]
+    }
+}

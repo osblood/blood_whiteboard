@@ -8,15 +8,18 @@ priv const ROWS_MOST: u64 = 10000
 pub fn all_items(board_sid: str) -> std.Vec<Item> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Item>([store.word_cell("board_sid", board_sid)])? }
 pub fn all_connectors(board_sid: str) -> std.Vec<Connector> needs { sql.Db, store.Place } fails { rpcbin.Fault } { store.having<Connector>([store.word_cell("board_sid", board_sid)])? }
 
+/// The first made first. A sid gets a character more when the short ones are used up: "10000" comes after "zzzz".
+pub fn by_sid(a: str, b: str) -> std.Ordering { if a.len() != b.len() { a.len().cmp(b.len()) } else { a.cmp(b) } }
+
 /// What is on the board, back to front.
 pub fn items_on(board_sid: str) -> std.Vec<Item> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
     let all = [i.clone() for i in all_items(board_sid)? if i.removed_at is .None]
-    all.sort_by { a, b => if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { (a.sid ?? "").cmp(b.sid ?? "") } }
+    all.sort_by { a, b => if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { by_sid(a.sid ?? "", b.sid ?? "") } }
     all
 }
 pub fn connectors_on(board_sid: str) -> std.Vec<Connector> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
     let all = [c.clone() for c in all_connectors(board_sid)? if c.removed_at is .None]
-    all.sort_by { a, b => if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { (a.sid ?? "").cmp(b.sid ?? "") } }
+    all.sort_by { a, b => if a.z < b.z { .Less } else if a.z > b.z { .Greater } else { by_sid(a.sid ?? "", b.sid ?? "") } }
     all
 }
 

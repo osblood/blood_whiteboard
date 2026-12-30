@@ -95,3 +95,9 @@ test "the smallest part under the pointer is the one that is meant" {
     let .Some(q) = part_at(i, Spot { x: 60.0, y: 380.0 }, 0) else { assert false; return }
     assert q.kind == .Column && q.id == "a"
 }
+
+test "what lies equally high stays in the order it was made, also where the sids get a character more" {
+    let (items, lines): (Vec<whiteboard.canvas.Item>, Vec<whiteboard.canvas.Connector>) = ([], [])
+    take_in(mut items, mut lines, [note("1000g", "third"), note("zz0g", "first"), note("zzzg", "second")], [])
+    assert [i.text.clone() for i in items] == ["first", "second", "third"]
+}
