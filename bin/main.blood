@@ -2,7 +2,7 @@
 namespace whiteboard
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, Inside, Allocator } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks, Inside, Allocator } {
         run_main()
     }
 }

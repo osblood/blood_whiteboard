@@ -1,6 +1,8 @@
 /// The `blood_whiteboard` executable: a root package over the `whiteboard` library.
 Package {
     name: "whiteboard_bin"
+    // `rpcbin` takes the sockets it holds as numbers. No symbols of its own.
+    ffi: Ffi {}
     entry: "whiteboard.main"
     deps: [
         Dep { name: "whiteboard", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }

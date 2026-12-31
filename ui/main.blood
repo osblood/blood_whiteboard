@@ -82,7 +82,7 @@ priv fn export(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         if command_line.standard(command_line.About { name: "hboard_ui", version: "0.1.0", line: "The whiteboards of this Hero, in a window", serves: false, window: true }, std.os.args()) is .Some(code) { return code }
         // One choice for all windows of this person.
         let shade = command_line.Shade.of(std.os.args())
