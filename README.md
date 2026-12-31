@@ -18,7 +18,7 @@ It needs Blood 0.0.28, and `blood_lib` and `blood_oschema` beside this repo. `ma
 | `services/blood_whiteboard` | the contract: seven schemas |
 | `server` | the program: `<domain>_live.blood` are the methods, `<domain>_rules.blood` what a row must obey |
 | [integration_test](integration_test/README.md) | the server under hero_proc |
-| [docs](docs/blood_whiteboard_manual/01_what_it_is.md) | the manual |
+| [docs](docs/blood_whiteboard_manual/01_overview.md) | the manual |
 
 `server/gen/` and `lib/` are not in Git: `make gen` and `make libs` bring them.
 

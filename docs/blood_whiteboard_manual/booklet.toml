@@ -1,10 +1,10 @@
-title    = "Blood Whiteboard"
-subtitle = "The contract, the rules behind it, and how to call it"
+title    = "Blood Whiteboard Manual"
+subtitle = "End-user guide, visual walkthrough, shortcuts, CLI, and RPC contract"
 author   = "OurWorld Engineering"
 date     = "December 2026"
 template = "clean-eu"
 formats  = ["pdf", "ebook"]
-tags     = ["lhumina", "specs", "blood"]
+tags     = ["lhumina", "whiteboard", "blood", "manual"]
 
 [input]
 sort      = "alphabetical"
@@ -13,4 +13,4 @@ recursive = true
 [toc]
 enabled = true
 depth   = 2
-title   = "Blood Whiteboard"
+title   = "Contents"

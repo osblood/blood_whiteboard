@@ -20,8 +20,8 @@ dependencies = []
 [[content]]
 name         = "blood_whiteboard_manual"
 path         = "docs/blood_whiteboard_manual"
-display      = "Blood Whiteboard"
-description  = "The contract, the rules behind it, and how to call it."
+display      = "Blood Whiteboard Manual"
+description  = "End-user guide, visual walkthrough, shortcuts, CLI, and RPC contract for Blood Whiteboard."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []
