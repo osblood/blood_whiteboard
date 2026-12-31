@@ -26,6 +26,9 @@ pub fn home(s: State, mut v: ui.View<Msg>) {
                 for x in s.spaces { if s.space != "" && sid_of(x.sid) == s.space { title = x.name.clone() } }
                 hero.text(mut v, "title", title, t, hero.Text { size: 26.0, face: ui.FACE_BOLD, width: .Fill })
                 hero.search_field(mut v, "find", "Find a board", s.search, t, hero.Input { width: .Fixed(240.0) }) { move text => .Search { text: move text } }
+                if !s.dock_dir.is_empty() {
+                    hero.button(mut v, "dock_back", "Back to Blood OS", t, hero.Button { variant: .Secondary, icon: .Some(.ArrowLeft) }, .DockBack)
+                }
                 hero.button(mut v, "new", "New board", t, hero.Button { icon: .Some(.Plus) }, .Make { template: .Blank })
             }
             let cols = std.num.max(((v.width() - 216.0 - 56.0 + 16.0) / (CARD_W + 16.0)).to_i64(), 1).to_u64()

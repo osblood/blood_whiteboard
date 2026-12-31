@@ -215,6 +215,10 @@ priv fn top(s: State, room: ui.Size, mut v: ui.View<Msg>) {
             rule(mut v, "r2", true, t)
             knob(mut v, "undo", .Undo2, "Undo", false, t, .Do { act: .Undo })
             knob(mut v, "redo", .Redo2, "Redo", false, t, .Do { act: .Redo })
+            if !s.dock_dir.is_empty() {
+                rule(mut v, "r3", true, t)
+                hero.button(mut v, "dock_back", "Back to Blood OS", t, hero.Button { size: .Sm, variant: .Secondary, icon: .Some(.ArrowLeft) }, .DockBack)
+            }
         }
     }
     let shown_people = std.num.min(s.there.len(), 4)

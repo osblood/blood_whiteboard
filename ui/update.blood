@@ -95,6 +95,7 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
         .LinkDrop { sid } => { let _ = whiteboard.share.ShareApi.link_remove(sid)?; look_at_panel(mut s)? }
         .Present => { written(mut s)?; s.sel = []; s.sel_lines = []; if s.slides().len() == 0 { notify(mut s, "There is nothing to present", "Each frame is a slide. Draw one with F", .Default, mut cmds) } else { s.slide = .Some(0); show_slide(mut s) } }
         .Slide { by } => step_slide(mut s, by)
+        .DockBack => ()
     }
     // The tick that hears from the others comes while one types: it leaves the focus where it is.
     if s.page != .Board || s.settings || msg is .Tick | .Dismiss { .. } { return }
