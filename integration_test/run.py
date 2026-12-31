@@ -11,7 +11,7 @@ SERVER = f"{REPO}/target/hboard --server {NAME} {FILE}"
 
 
 def proc(*args):
-    subprocess.run(["hero_proc", "-q", *args], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["hproc", "-q", *args], check=True, stdout=subprocess.DEVNULL)
 
 
 def work(title, what, *more):
@@ -70,7 +70,7 @@ def steps():
 
 
 def clean():
-    if subprocess.run(["hero_proc", "service", "status", NAME], capture_output=True).returncode == 0:
+    if subprocess.run(["hproc", "service", "status", NAME], capture_output=True).returncode == 0:
         with contextlib.suppress(subprocess.CalledProcessError):
             proc("service", "stop", NAME)
         proc("service", "remove", NAME)
@@ -84,6 +84,6 @@ try:
     steps()
     print("all good")
 except (RuntimeError, OSError, subprocess.SubprocessError) as e:
-    sys.exit(f"WRONG: {e}\n" + subprocess.run(["hero_proc", "service", "logs", NAME, "-n", "10"], capture_output=True, text=True).stdout)
+    sys.exit(f"WRONG: {e}\n" + subprocess.run(["hproc", "service", "logs", NAME, "-n", "10"], capture_output=True, text=True).stdout)
 finally:
     clean()
