@@ -28,6 +28,8 @@ data = [2, 2, 1, 3, 2, 2, 0]
 | `users` | Caller profile (`me`, `me_edit`), per-user window preferences, and user lookup |
 | `system` | Liveness (`ping`), live service stats (`health`), and per-method call/latency counters (`metrics`) |
 
+<!-- mdbooklet:page-break -->
+
 ## Atomic Board Mutations
 
 Every canvas edit goes through `canvas/canvas_change`, which executes **restore → add → edit → remove** in one transaction:
