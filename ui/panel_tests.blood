@@ -59,7 +59,8 @@ test "dock_back writes focus dock request when dock_dir is set" {
         s.dock_dir = dock_dir.clone()
         let cmds: ui.Cmds<Msg> = ui.Cmds.new()
         step(mut s, .DockBack, mut cmds)
-        assert s.notices.len() == 1
+        assert s.should_quit
+        assert s.notices.is_empty()
         let entries = std.sys.Fs.list(dock_dir)?
         assert entries.len() == 1 && entries[0].name.ends_with(".json")
         let body = std.sys.Fs.read_text(std.path.join(dock_dir, entries[0].name))?

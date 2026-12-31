@@ -195,6 +195,7 @@ pub struct State {
     pub turn: u64 = 0
     pub ticks: u64 = 0
     pub dock_dir: str = ""
+    pub should_quit: bool = false
 }
 
 pub fn State.new(service: str, client: str, dark: bool) -> State { State { dark, theme: hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .Default), service: service.clone(), client: client.clone() } }

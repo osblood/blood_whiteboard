@@ -53,8 +53,10 @@ priv fn step(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net
     if msg is .DockBack {
         let err = write_focus_dock_request_to(s.dock_dir, "Blood Whiteboard")
         if err.is_empty() {
-            notify(mut s, "Blood OS", "Returned focus to Blood Navigator", .Success, mut cmds)
+            s.should_quit = true
+            cmds.quit()
         } else {
+            s.should_quit = false
             notify(mut s, "Dock Request", err, .Warning, mut cmds)
         }
         return
