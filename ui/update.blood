@@ -25,7 +25,7 @@ pub fn work(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { All } fails 
         .Notes => write_notes(mut s)
         .Reload => refresh(mut s)?
         .Tick { turn } => if turn == s.turn && s.page == .Board { cmds.after(std.time.millis(TICK_MS), .Tick { turn }); listen(mut s)? }
-        .Shade => prefer(mut s, whiteboard.users.PreferencesEdit { dark: .Some(!s.theme.is_dark()) })?
+        .Shade => { s.dark = !s.dark; dressed(mut s) }
         .Settings { open } => s.settings = open
         .Prefer { edit } => prefer(mut s, edit)?
         .Dismiss { key } => s.notices.retain { n => n.key != key }
@@ -127,9 +127,9 @@ pub fn notify(mut s: State, title: str, detail: str, color: hero.core.Color, mut
 priv const PICTURES: u64 = 24
 
 priv fn prefer(mut s: State, edit: whiteboard.users.PreferencesEdit) needs { whiteboard.users.UsersApi } fails { rpcbin.Fault } { liked(mut s, whiteboard.users.UsersApi.preferences_edit(edit)?) }
-/// Light or dark: as the board says, or else as one likes it.
+/// Light or dark: as the board says, or else as all windows are.
 pub fn dressed(mut s: State) {
-    let dark = match (if s.board is .Some(b) { b.background.theme } else { whiteboard.board.BoardTheme.Own }) { .Own => s.likes.dark, .Dark => true, _ => false }
+    let dark = match (if s.board is .Some(b) { b.background.theme } else { whiteboard.board.BoardTheme.Own }) { .Own => s.dark, .Dark => true, _ => false }
     if dark != s.theme.is_dark() { s.theme = hero.theme.Theme.skin(if dark { .Dark } else { .Light }, s.theme.preset) }
 }
 priv fn liked(mut s: State, move p: whiteboard.users.Preferences) {

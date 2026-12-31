@@ -44,14 +44,16 @@ priv fn export(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) needs { std.sys.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         if command_line.standard(command_line.About { name: "hboard_ui", version: "0.1.0", line: "The whiteboards of this Hero, in a window", serves: false, window: true }, std.os.args()) is .Some(code) { return code }
-        let s = State.new(std.sys.Env.var("WHITEBOARD_SERVICE") ?? "blood_whiteboard", "window-${std.sys.Clock.wall().ns}", false)
+        // One choice for all windows of this person.
+        let shade = command_line.Shade.of(std.os.args())
+        let s = State.new(std.sys.Env.var("WHITEBOARD_SERVICE") ?? "blood_whiteboard", "window-${std.sys.Clock.wall().ns}", shade.dark)
         s.socket = rpcbin.socket_of(s.service)
         s.router = rpcbin.router()
         s.home = std.sys.Env.var("HOME") ?? "."
         let first: ui.Cmds<Msg> = ui.Cmds.new()
         step(mut s, .Reload, mut first)
         let _ = provide { trackpad.Native } { trackpad.listen() }
-        ui_debug.run("Whiteboard", 1280.0, 820.0, move s, { s, mut v => draw(s, mut v) }, { mut s, move msg, move cmds => step(mut s, msg, mut cmds); move cmds })
+        ui_debug.run_shaded("Whiteboard", 1280.0, 820.0, move shade, move s, { s, mut v => draw(s, mut v) }, { mut s, move msg, move cmds => step(mut s, msg, mut cmds); move cmds }, { s => s.dark }, { mut s, dark => { s.dark = dark; dressed(mut s) } })
     }
 }
 

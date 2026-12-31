@@ -39,7 +39,7 @@ test "the theme of a board goes before that of who looks" {
     s.board = .Some(b.clone())
     dressed(mut s)
     assert s.theme.is_dark()
-    s.likes.dark = true
+    s.dark = true
     b.background.theme = .Ocean
     s.board = .Some(b)
     dressed(mut s)

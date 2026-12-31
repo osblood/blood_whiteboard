@@ -121,6 +121,8 @@ pub struct State {
     pub client: str
     pub now: i64 = 0
     pub me: Option<whiteboard.users.User> = .None
+    /// As all windows of this person are. A board can say otherwise for itself.
+    pub dark: bool = false
     pub likes: whiteboard.users.Preferences = whiteboard.users.Preferences { user_sid: "" }
     pub settings: bool = false
     pub page: Page = .Home
@@ -193,7 +195,7 @@ pub struct State {
     pub ticks: u64 = 0
 }
 
-pub fn State.new(service: str, client: str, dark: bool) -> State { State { theme: hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .Default), service: service.clone(), client: client.clone() } }
+pub fn State.new(service: str, client: str, dark: bool) -> State { State { dark, theme: hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .Default), service: service.clone(), client: client.clone() } }
 
 pub fn State.camera(s: State, room: ui.Size) -> Camera {
     if !s.fit { return s.cam }

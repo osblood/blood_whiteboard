@@ -108,7 +108,7 @@ pub fn settings(s: State, mut v: ui.View<Msg>) {
     hero.modal(mut v, "settings", "Settings", t, hero.Panel { width: 460.0, gap: 18.0, header_icon: .Some(.Settings) }, .Settings { open: false }) { mut v =>
         choice(mut v, "way", "Reverse the scroll direction", "Off: the board goes with your fingers, as a page does.", s.likes.scroll_reversed, t, .Prefer { edit: whiteboard.users.PreferencesEdit { scroll_reversed: .Some(!s.likes.scroll_reversed) } })
         choice(mut v, "zoom", "Scrolling zooms", "Good with a mouse. Off: pinch, or hold ⌘ while you scroll.", s.likes.scroll_zooms, t, .Prefer { edit: whiteboard.users.PreferencesEdit { scroll_zooms: .Some(!s.likes.scroll_zooms) } })
-        choice(mut v, "dark", "Dark", "For your eyes only: others keep their own.", s.likes.dark, t, .Prefer { edit: whiteboard.users.PreferencesEdit { dark: .Some(!s.likes.dark) } })
+        choice(mut v, "dark", "Dark", "For all windows on your computer. Others keep their own.", s.dark, t, .Shade)
     }
 }
 
