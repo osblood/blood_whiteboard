@@ -48,3 +48,21 @@ test "the theme of a board goes before that of who looks" {
     dressed(mut s)
     assert s.theme.is_dark()
 }
+
+test "dock_back writes focus dock request when dock_dir is set" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let dock_dir = "$var_dir/navigator/test_whiteboard_dock"
+        if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? }
+        defer { try { if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $dock_dir: $kind") } }
+        let s = State.new("test", "w", false)
+        s.dock_dir = dock_dir.clone()
+        let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+        step(mut s, .DockBack, mut cmds)
+        assert s.notices.len() == 1
+        let entries = std.sys.Fs.list(dock_dir)?
+        assert entries.len() == 1 && entries[0].name.ends_with(".json")
+        let body = std.sys.Fs.read_text(std.path.join(dock_dir, entries[0].name))?
+        assert body.contains("\"kind\":\"focus\"") && body.contains("Blood Whiteboard")
+    }
+}

@@ -87,6 +87,7 @@ pub enum Msg {
     LinkDrop { sid: str }
     Present
     Slide { by: i64 }
+    DockBack
 }
 
 /// What the hand is doing between a press and its release.
@@ -193,6 +194,7 @@ pub struct State {
     pub home: str = ""
     pub turn: u64 = 0
     pub ticks: u64 = 0
+    pub dock_dir: str = ""
 }
 
 pub fn State.new(service: str, client: str, dark: bool) -> State { State { dark, theme: hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .Default), service: service.clone(), client: client.clone() } }

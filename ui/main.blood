@@ -18,9 +18,47 @@ priv fn ask_service(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.
     } { work(mut s, msg, mut cmds)? }
 }
 
+@derive(std.Json)
+priv struct FocusDockReq {
+    kind: str
+    service: str
+    happ: str
+    hero: str
+    file: str
+}
+
+/// Write an atomic focus dock request to `dock_dir` so Blood Navigator returns to focus.
+pub fn write_focus_dock_request_to(dock_dir: str, app_name: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let dir = dock_dir.trim()
+    if dir.is_empty() { return "" }
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { kind, .. } => return "Cannot create dock dir: $kind"
+    }
+    let stamp = std.sys.Clock.wall().ns
+    let tmp_path = std.path.join(dir, "dock_${stamp}.tmp")
+    let final_path = std.path.join(dir, "dock_${stamp}.json")
+    let payload = std.json.encode(FocusDockReq { kind: "focus", service: app_name.clone(), happ: "", hero: "local", file: "" })
+    std.sys.Fs.write_atomic(tmp_path, std.bytes.of_str(payload)) catch {
+        std.sys.IoError { kind, .. } => return "Cannot write dock request: $kind"
+    }
+    std.sys.Fs.rename(tmp_path, final_path) catch {
+        std.sys.IoError { kind, .. } => return "Cannot finalize dock request: $kind"
+    }
+    ""
+}
+
 /// One message. A session that ended is opened again, once; a service that is away is shown as such.
 priv fn step(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Net, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
     s.now = std.sys.Clock.wall().ns / 1000000000
+    if msg is .DockBack {
+        let err = write_focus_dock_request_to(s.dock_dir, "Blood Whiteboard")
+        if err.is_empty() {
+            notify(mut s, "Blood OS", "Returned focus to Blood Navigator", .Success, mut cmds)
+        } else {
+            notify(mut s, "Dock Request", err, .Warning, mut cmds)
+        }
+        return
+    }
     for i in 0..WAYS {
         try { ask_service(mut s, msg, mut cmds)?; s.offline = ""; break } catch {
             rpcbin.Fault { status: 3, code: -32053, .. } if i + 1 < WAYS => s.session = [],
@@ -47,6 +85,7 @@ pub fn main() -> u8 {
         // One choice for all windows of this person.
         let shade = command_line.Shade.of(std.os.args())
         let s = State.new(std.sys.Env.var("WHITEBOARD_SERVICE") ?? "blood_whiteboard", "window-${std.sys.Clock.wall().ns}", shade.dark)
+        s.dock_dir = (std.sys.Env.var("HERO_NAV_DOCK_DIR") ?? "").trim()
         s.socket = rpcbin.socket_of(s.service)
         s.router = rpcbin.router()
         s.home = std.sys.Env.var("HOME") ?? "."
