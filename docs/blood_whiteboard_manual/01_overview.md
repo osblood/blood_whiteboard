@@ -2,6 +2,8 @@
 
 Blood Whiteboard is a native, GPU-accelerated collaborative canvas written in Blood. It pairs a persistent local service (`hboard`) with a fast desktop window (`hboard_ui`) so teams can brainstorm on sticky notes, map workflows with shapes and connectors, organize work on Kanban boards and mindmaps, write rich Markdown documents, and collaborate live with comments, votes, timers, and version history.
 
+> **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hboard` is one of them.
+
 <!-- mdbooklet:image width="100%" align="center" caption="The Blood Whiteboard home screen with starter templates, recent board previews, search, and Light/Dark theme switch." -->
 ![Blood Whiteboard home screen](./img/01_home_light.png)
 
