@@ -81,7 +81,7 @@ Each committed mutation increments the board's monotonic `revision` and stamps e
 |---|---|---|
 | `canvas` | `{revision, client}` | Fetch delta with `canvas_since` when `client` is not self |
 | `talk`, `board` | Empty notification | Re-fetch talk or board metadata |
-| `presence` | Active windows list | Render teammate cursors, selections, and presenter view |
+| `presence` | Active windows list | Render teammate cursors and selections. The list also says who presents; the window does not follow that person yet |
 | `timer` | Timer state | Sync countdown clock |
 | `burst` | Ephemeral emoji burst | Animate flying emoji (not stored) |
 <!-- mdbooklet:avoid-break-end -->

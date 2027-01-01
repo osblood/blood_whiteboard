@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 510" width="960" height="510" font-family="ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace" role="img" aria-label="Every window sends its steps to one service. The service checks who you are, numbers each step, keeps it, and tells the other windows">
+<defs><marker id="r" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#ff4258"/></marker><marker id="d" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0 0L9 4L0 8z" fill="#c9c3bc"/></marker></defs>
+<rect width="960" height="510" fill="#0a0a0a"/>
+<rect x="20" y="20" width="111" height="24" fill="#ff4258"/>
+<text x="28" y="37" font-size="14" fill="#0a0a0a" font-weight="600">WHO USES IT</text>
+<rect x="20" y="54" width="290" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="79" font-size="15" fill="#f4f1ee" font-weight="600">Your window: hboard_ui</text>
+<text x="32" y="102" font-size="13" fill="#c9c3bc">draws the board</text>
+<text x="32" y="122" font-size="13" fill="#c9c3bc">keeps nothing itself</text>
+<rect x="335" y="54" width="290" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="347" y="79" font-size="15" fill="#f4f1ee" font-weight="600">The windows of others</text>
+<text x="347" y="102" font-size="13" fill="#c9c3bc">you see their pointers</text>
+<text x="347" y="122" font-size="13" fill="#c9c3bc">and what they do</text>
+<rect x="650" y="54" width="290" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="662" y="79" font-size="15" fill="#f4f1ee" font-weight="600">An agent or a script</text>
+<text x="662" y="102" font-size="13" fill="#c9c3bc">makes the same calls</text>
+<text x="662" y="122" font-size="13" fill="#c9c3bc">as the window</text>
+<polyline points="165,136 165,186" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="480,136 480,186" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<polyline points="795,136 795,206 622,206" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="20" y="188" width="600" height="122" rx="6" fill="#161413" stroke="#ff4258" stroke-width="2"/>
+<text x="32" y="213" font-size="15" fill="#f4f1ee" font-weight="600">The service: hboard</text>
+<text x="32" y="236" font-size="13" fill="#c9c3bc">1. asks the router who calls, and looks at your role</text>
+<text x="32" y="256" font-size="13" fill="#c9c3bc">2. writes the whole step, or nothing of it</text>
+<text x="32" y="276" font-size="13" fill="#c9c3bc">3. gives the board its next number</text>
+<text x="32" y="296" font-size="13" fill="#c9c3bc">4. tells the other windows that there is something new</text>
+<rect x="660" y="228" width="280" height="82" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="672" y="253" font-size="15" fill="#f4f1ee" font-weight="600">hero_router</text>
+<text x="672" y="276" font-size="13" fill="#c9c3bc">says who calls</text>
+<text x="672" y="296" font-size="13" fill="#c9c3bc">opens a session</text>
+<polyline points="620,269 658,269" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+<polyline points="300,310 300,360" fill="none" stroke="#ff4258" stroke-width="2" marker-end="url(#r)"/>
+<rect x="20" y="328" width="119" height="24" fill="#ff4258"/>
+<text x="28" y="345" font-size="14" fill="#0a0a0a" font-weight="600">ON YOUR HERO</text>
+<rect x="660" y="328" width="119" height="24" fill="#ff4258"/>
+<text x="668" y="345" font-size="14" fill="#0a0a0a" font-weight="600">TO TAKE AWAY</text>
+<rect x="20" y="362" width="600" height="122" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="32" y="387" font-size="15" fill="#f4f1ee" font-weight="600">One SQLite file</text>
+<text x="32" y="410" font-size="13" fill="#c9c3bc">boards, items and connectors</text>
+<text x="32" y="430" font-size="13" fill="#c9c3bc">comments, votes and reactions</text>
+<text x="32" y="450" font-size="13" fill="#c9c3bc">who may see what</text>
+<text x="32" y="470" font-size="13" fill="#c9c3bc">versions to go back to</text>
+<rect x="660" y="362" width="280" height="122" rx="6" fill="#161413" stroke="#3a3431" stroke-width="1.5"/>
+<text x="672" y="387" font-size="15" fill="#f4f1ee" font-weight="600">A board as a file</text>
+<text x="672" y="410" font-size="13" fill="#c9c3bc">a program that makes it</text>
+<text x="672" y="430" font-size="13" fill="#c9c3bc">again on any Hero, run by</text>
+<text x="672" y="450" font-size="13" fill="#c9c3bc">hero_reflex. Or JSON</text>
+<polyline points="620,423 658,423" fill="none" stroke="#c9c3bc" stroke-width="2" marker-end="url(#d)"/>
+</svg>

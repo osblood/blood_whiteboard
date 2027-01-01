@@ -55,3 +55,35 @@ Click any item or connector to reveal two styling controls:
 - **Zoom**: pinch on a trackpad, hold **`⌘`** while scrolling, or press **`+`**, **`-`**, **`0`** (100%), **`1`** (fit whole board), or **`2`** (fit selection). Click the **Small map** button in the bottom-right bar to toggle the minimap and jump anywhere on a large board with one click.
 - **Undo / Redo**: every action — including multi-item drags, deletes, and connector removals — is a single atomic step. Press **`⌘Z`** to undo and **`⇧⌘Z`** to redo.
 - **Save a snapshot or export**: open **Versions** in the top-right bar and click **Save a version** to checkpoint your work, or click **Save as a program** (floppy-disk icon) to write a portable `.hflow` file into `~/Downloads`.
+
+## Twelve Item Types and Six Templates
+
+You can place twelve kinds of items on any board and link them with smart connectors that stay attached as you move or resize objects.
+
+| Item Type | Best Used For | Key Features |
+|---|---|---|
+| Sticky note | Brainstorming, clusters, checklists | 10 paper colors, Markdown text, auto-square sizing |
+| Text | Headings, labels, callouts | Left/center/right alignment, Markdown formatting |
+| Shape | Flowcharts, diagrams, architectures | 14 shapes (rectangle, rounded, ellipse, diamond, cylinder, cloud, star, and more) |
+| Connector | Arrows, dependencies, decision paths | Straight, curved, or elbow routing; 5 end caps; labels |
+| Pen & Highlighter | Freehand sketching and annotations | 10 ink colors, pressure-clean stroke thinning, eraser |
+| Frame | Grouping sections and slide decks | Automatically adopts items dropped inside; presentable as slides |
+| Kanban | Sprint boards and task tracking | Drag cards across columns, WIP limits, tags, deadlines, Markdown notes |
+| Mindmap | Outlining ideas and hierarchies | Fast keyboard tree editing, folding branches, right or downward layout |
+| Calendar | Schedules and milestones | Month, week, or day views; optional week numbers and weekend hiding |
+| Document | Long-form specs and meeting notes | Full Markdown rendering with split-screen live preview editor |
+| Emoji | Quick visual markers and status | Picker palette (`:`) and canvas placement |
+| Image / Webpage | References to something elsewhere | The address, with position, size, and frame grouping. The window shows a web page as a card and an image as an empty frame: it cannot load pictures yet |
+
+When creating a new board from the home screen, choose from six built-in templates:
+
+- **Blank board** — empty infinite canvas for anything.
+- **Brainstorm** — three framed columns (*Ideas*, *Worth a try*, *Next steps*) pre-loaded with sticky notes.
+- **Retrospective** — three framed columns (*Went well*, *Could be better*, *We will do*).
+- **Kanban** — ready-to-use three-column board (*To do*, *Doing*, *Done*).
+- **Mindmap** — starter central idea with two colorful branches.
+- **Flowchart** — decision loop with ellipses, rectangles, a diamond, and labeled arrows.
+
+## Light and Dark Themes
+
+Each person chooses their own Light or Dark theme from the home sidebar or the board **Settings** menu without changing what teammates see. Board owners can also pick a shared canvas theme (`own`, `light`, `dark`, `ocean`, `warm`, or `minimal`) and toggle the background between dots, grid, lines, or plain.

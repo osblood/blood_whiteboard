@@ -1,73 +1,72 @@
 # Welcome to Blood Whiteboard
 
-Blood Whiteboard is a native, GPU-accelerated collaborative canvas written in Blood. It pairs a persistent local service (`hboard`) with a fast desktop window (`hboard_ui`) so teams can brainstorm on sticky notes, map workflows with shapes and connectors, organize work on Kanban boards and mindmaps, write rich Markdown documents, and collaborate live with comments, votes, timers, and version history.
+**Blood Whiteboard is a wall for your ideas, without edges, on which several people work at the same time.** You put notes, drawings and whole tools on it, such as a task board or a calendar. Each step can be undone.
 
 > **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hboard` is one of them.
 
+## Why we made it
+
+You plan a party, a product or a house with three others. One has the ideas on paper, one has a task list, one keeps the dates. A photo of the paper goes around, and next week nobody knows what still counts.
+
+On one wall you see it all together. But when several people move things at the same time, two problems come: one writes over the other, or somebody sees half of a change. We had a whiteboard already, in which each thing was sent and saved by itself. This one is made so that a step is there as a whole, or not at all.
+
+## What it does
+
+- **Twelve kinds of things**, and lines that connect them: notes, text, shapes, drawings, frames, documents and more.
+- **Whole tools as one thing:** a task board where you drag cards, a mind map that you make with the keys, a calendar with your dates.
+- **Together:** you see the pointers of the others. There are comments, reactions, votes and a timer.
+- **Show it:** each frame is a slide.
+- **Go back:** undo for each step, and versions of the whole board.
+- **Take it along:** save a board as a file, and load it on another Hero.
+
+You start with an empty board, or with one of six templates. All kinds and templates are in [Your First Board](02_first_board_in_5_minutes.md).
+
 <!-- mdbooklet:image width="100%" align="center" caption="The Blood Whiteboard home screen with starter templates, recent board previews, search, and Light/Dark theme switch." -->
 ![Blood Whiteboard home screen](./img/01_home_light.png)
-
-## What You Can Build
-
-Every board is an infinite canvas backed by SQLite transactions on `hboard`. The window stores no local state of its own: every edit is saved atomically to the service and streamed in real time to anyone else viewing the board.
-
-```mindmap
-# Blood Whiteboard
-- Canvas Items
-  - Sticky notes & text
-  - 14 shapes & connectors
-  - Freehand pen & highlighter
-  - Frames & slide decks
-- Structured Tools
-  - Kanban boards
-  - Keyboard-first mindmaps
-  - Month / week / day calendars
-  - Split-screen Markdown docs
-- Collaboration
-  - Live cursors & selections
-  - Pinned comments & reactions
-  - Secret-ballot voting & timer
-  - Role-based share links
-- Portability
-  - Version snapshots & restore
-  - Executable .hflow programs
-  - Portable JSON export & import
-```
-
-## Twelve Item Types and Six Templates
-
-You can place twelve kinds of items on any board and link them with smart connectors that stay attached as you move or resize objects.
-
-| Item Type | Best Used For | Key Features |
-|---|---|---|
-| Sticky note | Brainstorming, clusters, checklists | 10 paper colors, Markdown text, auto-square sizing |
-| Text | Headings, labels, callouts | Left/center/right alignment, Markdown formatting |
-| Shape | Flowcharts, diagrams, architectures | 14 shapes (rectangle, rounded, ellipse, diamond, cylinder, cloud, star, and more) |
-| Connector | Arrows, dependencies, decision paths | Straight, curved, or elbow routing; 5 end caps; labels |
-| Pen & Highlighter | Freehand sketching and annotations | 10 ink colors, pressure-clean stroke thinning, eraser |
-| Frame | Grouping sections and slide decks | Automatically adopts items dropped inside; presentable as slides |
-| Kanban | Sprint boards and task tracking | Drag cards across columns, WIP limits, tags, deadlines, Markdown notes |
-| Mindmap | Outlining ideas and hierarchies | Fast keyboard tree editing, folding branches, right or downward layout |
-| Calendar | Schedules and milestones | Month, week, or day views; optional week numbers and weekend hiding |
-| Document | Long-form specs and meeting notes | Full Markdown rendering with split-screen live preview editor |
-| Emoji | Quick visual markers and status | Picker palette (`:`) and canvas placement |
-| Image / Webpage | Reference links and media slots | URL references with position, size, and frame grouping |
-
-When creating a new board from the home screen, choose from six built-in templates:
-
-- **Blank board** — empty infinite canvas for anything.
-- **Brainstorm** — three framed columns (*Ideas*, *Worth a try*, *Next steps*) pre-loaded with sticky notes.
-- **Retrospective** — three framed columns (*Went well*, *Could be better*, *We will do*).
-- **Kanban** — ready-to-use three-column board (*To do*, *Doing*, *Done*).
-- **Mindmap** — starter central idea with two colorful branches.
-- **Flowchart** — decision loop with ellipses, rectangles, a diamond, and labeled arrows.
-
-## Light and Dark Themes
-
-Each person chooses their own Light or Dark theme from the home sidebar or the board **Settings** menu without changing what teammates see. Board owners can also pick a shared canvas theme (`own`, `light`, `dark`, `ocean`, `warm`, or `minimal`) and toggle the background between dots, grid, lines, or plain.
 
 <!-- mdbooklet:image width="100%" align="center" caption="A product launch board in Light mode with sticky notes, flowchart shapes, labeled connectors, and the bottom-right minimap." -->
 ![Product launch board in Light mode](./img/02_canvas_light.png)
 
 <!-- mdbooklet:image width="100%" align="center" caption="The same board in Dark mode — crisp contrast on dark paper while preserving sticky note and shape colors." -->
 ![Product launch board in Dark mode](./img/03_canvas_dark.png)
+
+## How it fits together
+
+<!-- mdbooklet:image width="100%" align="center" caption="Each step goes to one service, which keeps it and tells the other windows" -->
+![The windows, the service hboard, the router, and where a board is kept](svg/parts.svg)
+
+1. The window `hboard_ui` draws the board. It keeps nothing itself. Each step goes to `hboard`, the service on your Hero.
+2. `hboard` asks the router of your Hero who is calling, and looks at the role of that person on this board.
+3. It writes the whole step, or nothing. Then the board gets its next number.
+4. The other windows hear that there is something new, and ask for what came after the number that they had.
+5. All is in one SQLite file on your Hero: boards, comments, roles and versions.
+
+## What makes it different
+
+- **One step is one step.** Paste forty things, and undo takes back the forty. Nobody sees half of it.
+- **Two people can move two cards** in the same task board. Nobody writes over the other, because each card is changed by itself.
+- **A lost connection repairs itself.** The window knows the last number that it had, such as 214. It asks what came after, and has it all again.
+- **A board is a program too.** You can save it as text that anybody can read. When `hero_reflex` runs that text, the board is there again, with its comments. `hero_reflex` is the part of a Hero that runs such lists of steps.
+- **Agents use the same calls as the window.** A script can make a board with notes and lines in one call.
+
+Others do other things better. A whiteboard in a web browser opens with one link, on any computer, with nothing to install. This one needs its window.
+
+## How far it is
+
+- **It works,** and it was tested hard: 16 clients did 1600 steps at once on one board, and no step was missing. Then the server was killed while they worked. Each step that had been answered was still there, and none in part. This was on one machine.
+- **Pictures do not show yet.** The board keeps the address of an image, and the window shows an empty frame in its place.
+- **Share links are half there.** The window makes them, with a role and a way to take them back. It has no field to open one: today that is a call to the service.
+- **You cannot load a board file in the window.** A script or a call does it.
+- **Not among the tests:** people on different machines on one board.
+
+## Where to go
+
+| You want to | Read |
+|---|---|
+| make a board now | [Your First Board in 5 Minutes](02_first_board_in_5_minutes.md) |
+| use the task board, mind map, calendar and documents | [Kanban, Mindmaps, Calendars, and Markdown](03_structured_tools.md) |
+| work with others, and say who may do what | [Collaborating and Sharing](04_collaborate_and_share.md) |
+| save a board, or move it to another Hero | [Saving, Exporting, and Loading Boards](05_save_export_and_import.md) |
+| find a key or a command | [Shortcuts and CLI](06_shortcuts_and_cli.md) |
+| solve a problem | [Troubleshooting](07_troubleshooting.md) |
+| know how it stays right, or write a program for it | [Architecture, Atomic Edits, and Live Sync](08_architecture_and_sync.md) |

@@ -64,7 +64,7 @@ When done, stop the temporary `hboard` process and delete `/tmp/sandbox_wb.sqlit
 
 ## Current Known Window Notes
 
-- **Images**: image items currently render as styled placeholders in the desktop window until image loading is wired into the native run loop.
+- **Images**: the window cannot load pictures yet. It shows an empty frame in their place. The board keeps the address of the picture.
 - **Typefaces**: *Italic* renders in a lighter weight; `serif` and `hand` font settings currently display using the standard UI typeface.
 - **File import in UI**: exporting to `.hflow` and `.json` is available in the window toolbar; importing an existing file uses `scripts/load_board.py` (for `.hflow`) or the `board/board_import` RPC method (for `.json`).
 - **Simultaneous edits inside structured widgets**: the desktop window writes whole Kanban, Mindmap, or Calendar structures on edit, so simultaneous edits to the same widget resolve last-write-wins (API callers can avoid this using the fine-grained `card_put`, `column_put`, `node_put`, and `event_put` RPC methods).
