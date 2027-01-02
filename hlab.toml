@@ -1,0 +1,25 @@
+# What is in this repo. hlab has the rules: `hlab make` lists what it can do here.
+# blood_whiteboard: a contract of its own, services/blood_whiteboard. It does what hero_whiteboard does, and more.
+# The two programs: hboard (the server and the command line, folder server/) and hboard_ui (the window
+# only, folder ui/). The service keeps the name blood_whiteboard.
+
+[[program]]
+name = "hboard"
+dir = "server"
+
+[[program]]
+name = "hboard_ui"
+dir = "ui"
+kind = "window"
+
+[[task]]
+name = "tools"
+line = "Its client, in target/work"
+after = ["gen"]
+run = [["blood", "build", "--dev", "work.main", "-o", "target/work"]]
+
+[[task]]
+name = "ui-test"
+line = "The main work in the window, on the real server, off the screen. PICTURES=<folder> keeps what it saw"
+after = ["ui"]
+run = [["scripts/ui_test.sh"]]
