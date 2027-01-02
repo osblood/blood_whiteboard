@@ -41,6 +41,8 @@ pub shareable service Desk {
     fn who_is_on(board: str, now: u64) -> Vec<whiteboard.session.Presence>
     fn timer(board: str) -> (u32, u64)
     fn set_timer(board: str, length: u32, ends_at: u64)
+    /// On how many boards a timer runs.
+    fn timers(now: u64) -> u64
     /// Remembers which rows a revision changed.
     fn step(board: str, revision: u64, items: Vec<str>, connectors: Vec<str>)
     /// The items and the connectors changed after a revision; `.None` when that is too long ago to know.
@@ -74,6 +76,7 @@ pub layer Desk.New(start: u64): Desk {
     }
     fn timer(board: str) -> (u32, u64) { state.with { mut m => m.timers.lookup(board) ?? (0, 0) } }
     fn set_timer(board: str, length: u32, ends_at: u64) { state.with { mut m => let _ = m.timers.insert(board.clone(), (length, ends_at)) } }
+    fn timers(now: u64) -> u64 { state.with { mut m => let n: u64 = 0; for (_, (_, ends_at)) in m.timers.entries() { if ends_at > now { n += 1 } }; n } }
     fn step(board: str, revision: u64, items: Vec<str>, connectors: Vec<str>) {
         state.with { mut m =>
             // A step that was not written in the end left its number to this one.

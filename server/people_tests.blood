@@ -118,13 +118,17 @@ test "the timer runs out by itself, and tells what it was set to" {
         assert !whiteboard.session.SessionApi.timer_get(b)?.running
         let t = whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: 60 })?
         assert t.running && t.ends_at == t.now + 60000
+        assert Desk.timers(now_ms()) == 1
         std.sys.Clock.Test.advance(std.time.seconds(59))
         assert whiteboard.session.SessionApi.timer_get(b)?.running
         std.sys.Clock.Test.advance(std.time.seconds(2))
         let over = whiteboard.session.SessionApi.timer_get(b)?
         assert !over.running && over.ends_at == 0 && over.length == 60
+        assert Desk.timers(now_ms()) == 0
         let _ = whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: 60 })?
+        assert Desk.timers(now_ms()) == 1
         assert !whiteboard.session.SessionApi.timer_stop(b)?.running
+        assert Desk.timers(now_ms()) == 0
         for bad in [0u32, 86401] { assert why(try whiteboard.session.SessionApi.timer_start(whiteboard.session.TimerStart { board_sid: b.clone(), seconds: bad })).contains("1 to 86400") }
     } }
 }

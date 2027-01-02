@@ -48,6 +48,10 @@ pub layer App(methods: Vec<rpcbin.Method>, own: Vec<bool>): rpcbin.Handler needs
         may_call(methods[index], own[index], who)?
         provide { Telling.New, rpcbin.Caller.Is(who) } { provide { AllDomains } { rpc_follow(index, who, query)? } }
     }
+    fn rest() -> rpcbin.Resting {
+        let n = Desk.timers(now_ms())
+        rpcbin.Resting { busy: if n == 0 { [] } else if n == 1 { ["a timer runs on a board"] } else { ["timers run on $n boards"] } }
+    }
 }
 
 priv fn called(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>, writes: bool) -> Vec<u8> needs { sql.Db, store.Place, std.sys.Clock, std.sys.Random, Desk, rpcbin.Live, std.sys.Fs, std.sys.Stdio } fails { rpcbin.Fault, rpcbin.Malformed } {
